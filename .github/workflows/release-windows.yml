@@ -83,10 +83,13 @@ jobs:
           choco install nsis -y --no-progress
           $src = "C:\Program Files (x86)\NSIS"
           if (-not (Test-Path "$src\makensis.exe")) { throw "makensis.exe not found under $src" }
-          New-Item -ItemType Directory -Force nsis-legacy\Bin | Out-Null
-          Copy-Item "$src\*" nsis-legacy -Recurse -Force
-          Copy-Item "$src\makensis.exe" nsis-legacy\Bin\makensis.exe -Force
-          & nsis-legacy\Bin\makensis.exe /VERSION
+          $dst = Join-Path $PWD "nsis-legacy"
+          New-Item -ItemType Directory -Force "$dst\Bin" | Out-Null
+          Copy-Item "$src\*" $dst -Recurse -Force
+          Copy-Item "$src\makensis.exe" "$dst\Bin\makensis.exe" -Force
+          if (-not (Test-Path "$dst\Bin\makensis.exe")) { throw "copied makensis.exe missing" }
+          & "$dst\Bin\makensis.exe" /VERSION
+          if ($LASTEXITCODE -ne 0) { throw "makensis /VERSION failed" }
       # npm run dist compiles the bundled whisper/llama servers (pinned
       # source commits, model SHA-256 verified by scripts/whisper.js).
       - name: Build Windows installer
