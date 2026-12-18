@@ -72,6 +72,11 @@ jobs:
         if: steps.guard.outputs.exists != 'true'
       - run: npm run check
         if: steps.guard.outputs.exists != 'true'
+      # electron-builder 26 + cross-spawn 7.1.x breaks makensis.cmd
+      # quoting; see scripts/patch-cross-spawn-nsis.js.
+      - name: Patch cross-spawn batch quoting for makensis
+        if: steps.guard.outputs.exists != 'true'
+        run: node scripts/patch-cross-spawn-nsis.js
       # npm run dist compiles the bundled whisper/llama servers (pinned
       # source commits, model SHA-256 verified by scripts/whisper.js).
       - name: Build Windows installer
