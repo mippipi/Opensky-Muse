@@ -2,7 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { version } = require("../package.json");
+// The bundled website is upstream's; its download links name the
+// upstream base version, not the fork version.
+const { UPSTREAM_VERSION: version } = require("../app/fork-version");
 
 const docs = join(__dirname, "../docs");
 const page = readFileSync(join(docs, "index.html"), "utf8");

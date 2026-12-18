@@ -10,6 +10,7 @@ const options = {
   localVoice: flag,
   slow: flag,
   shareControls: flag,
+  mcpBridgeEnabled: flag,
   automaticUpdates: flag,
   reviewMode: (value) => ["matters", "all", "never"].includes(value),
   speed: (value) => ["", "priority", "ultrafast"].includes(value),

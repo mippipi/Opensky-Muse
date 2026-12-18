@@ -1,6 +1,7 @@
 // Settings, one page at a time inside the bar. Changes apply at once. If one
 // can't be saved, the control goes back and the page says why.
 let page = "";
+let bridgeTokenOnce = "";
 const here = () =>
   tr(
     prefs.platform === "darwin"
@@ -521,6 +522,13 @@ const pages = {
           prefs.shareControls,
           attempt((on) => set("shareControls", on)),
         ),
+      section(
+        "bridge",
+        "Muse bridge / Museブリッジ",
+        prefs.mcpBridge?.enabled
+          ? "On · read-only / 有効・読み取り専用"
+          : "Off / 無効",
+      ),
       section("updates", tr("Updates"), ""),
       opens(tr("Set up again"), "", () =>
         sky.invoke("openSetup", "welcome").catch(fail),
@@ -579,6 +587,70 @@ const pages = {
       ),
     ];
   },
+  bridge() {
+    const bridge = prefs.mcpBridge || {};
+    return [
+      tip(
+        "Phase 1 is read-only: status, one screenshot/control observation, pointing, and stop. No click, typing, keys, or app launch. / Phase 1は読み取り専用です。クリック・入力・キー・アプリ起動はできません。",
+      ),
+      toggles(
+        "Enable Muse bridge / Museブリッジを有効化",
+        bridge.hasToken
+          ? "127.0.0.1:" + bridge.port + " · Tailscale Serve only"
+          : "Generate a key first / 先にキーを生成してください",
+        bridge.enabled,
+        attempt((on) => set("mcpBridgeEnabled", on)),
+      ),
+      row(
+        "Bridge key / ブリッジキー",
+        bridge.hasToken
+          ? "Saved as a salted hash / ソルト付きハッシュで保存"
+          : "Not generated / 未生成",
+        bridge.listening ? "Listening" : "",
+        bridge.listening ? "ok" : "",
+      ),
+      bridgeTokenOnce &&
+        h(
+          "textarea.area",
+          {
+            readonly: true,
+            "aria-label": "Muse bridge key, shown once",
+            rows: 3,
+          },
+          bridgeTokenOnce,
+        ),
+      bridgeTokenOnce &&
+        tip(
+          "Shown once. Enter it in Muse Secure Vault, then leave this page. Do not paste it in chat. / 一度だけ表示します。MuseのSecure Vaultへ登録し、チャットへ貼らないでください。",
+        ),
+      two(
+        btn(
+          "sec",
+          bridge.hasToken
+            ? "Rotate key / キーを再生成"
+            : "Generate key / キーを生成",
+          quietly(async () => {
+            const result = await sky.invoke("mcpBridge", "generate");
+            bridgeTokenOnce = result.token;
+            applyPrefs(result.settings);
+            go("bridge");
+          }),
+        ),
+        bridge.hasToken &&
+          btn(
+            "sec",
+            "Revoke / 失効",
+            quietly(async () => {
+              bridgeTokenOnce = "";
+              const result = await sky.invoke("mcpBridge", "revoke");
+              applyPrefs(result.settings);
+              go("bridge");
+            }),
+          ),
+      ),
+      tip("OMEN: tailscale serve --bg --https=443 8765  (never use Funnel)"),
+    ];
+  },
   updates() {
     return [
       row("Opensky " + prefs.version, prefs.updateProgress, ""),
@@ -612,6 +684,7 @@ const titles = {
   commands: ["What you can say", "more"],
   instructions: ["Instructions", "more"],
   updates: ["Updates", "more"],
+  bridge: ["Muse bridge / Museブリッジ", "more"],
 };
 
 let recording = false;

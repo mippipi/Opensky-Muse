@@ -1,3 +1,14 @@
+> **Muse fork (mippipi/Opensky-Muse).** This fork is based on upstream
+> Opensky 0.9.2 and adds a Phase 1 read-only MCP bridge for Muse
+> (status / observe / point / stop; no clicking). Fork versions are 1.0.x.
+> Installed copies auto-update from this repository's GitHub Releases,
+> never from upstream, so an upstream release cannot replace the bridge
+> build. Windows builds are **unsigned**; SmartScreen / Smart App Control
+> may warn or block them. See [docs/muse-bridge.md](docs/muse-bridge.md).
+> Binary assets (icons, screenshots, demo media) are not stored here;
+> the release workflow fetches the icons it needs from the pinned
+> upstream commit. Upstream: https://github.com/saadkamal/opensky (MIT).
+
 <p align="center">
   <a href="https://saadkamal.github.io/opensky/"><img src="docs/social.png" width="600" alt="Opensky — Your computer, by voice. Open source. Use your ChatGPT plan, your own key or local AI."></a>
 </p>
@@ -65,12 +76,12 @@ Open Opensky and follow setup. It tries your microphone, helps you choose an AI,
   <img src="docs/screenshots/setup-ai.png" width="640" alt="Choose your AI: use ChatGPT, keep it on this Mac, use an API key or connect your own server">
 </p>
 
-| Choose | What it means |
-| --- | --- |
-| **Use ChatGPT** | Sign in with the account you have. Requests count toward your plan. Best for most people. |
-| **Keep it on this Mac** or **this PC** | Private and free after one 1.9 GB download. Nothing you say or show leaves your computer. On Mac and Windows. |
-| **Use an API key** | Paste a key from OpenAI, Google, OpenRouter, Vercel, DeepSeek or TrustedRouter. Opensky recognizes whose it is. You pay that company. |
-| **Connect your own server** | Enter the address of Ollama, MonstarX Studio, LM Studio, vLLM, Azure OpenAI or anything else that speaks the OpenAI API. |
+| Choose                                 | What it means                                                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **Use ChatGPT**                        | Sign in with the account you have. Requests count toward your plan. Best for most people.                                             |
+| **Keep it on this Mac** or **this PC** | Private and free after one 1.9 GB download. Nothing you say or show leaves your computer. On Mac and Windows.                         |
+| **Use an API key**                     | Paste a key from OpenAI, Google, OpenRouter, Vercel, DeepSeek or TrustedRouter. Opensky recognizes whose it is. You pay that company. |
+| **Connect your own server**            | Enter the address of Ollama, MonstarX Studio, LM Studio, vLLM, Azure OpenAI or anything else that speaks the OpenAI API.              |
 
 [More about each one](#choose-a-connection) · [Costs](#what-does-it-cost) · [Screenshots](#inside-opensky) · [What each company receives](SECURITY.md#what-leaves-your-computer)
 
@@ -134,7 +145,7 @@ Both apps let you control your desktop by voice or text. With Opensky, you choos
 | ---------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | Desktop          | [macOS, Windows and Linux downloads](#download)                                                                       | ChatGPT desktop app for macOS 26 or later             |
 | Access           | Free under the [MIT license](LICENSE). Built-in commands need no account. Hosted models can cost extra.               | Eligible ChatGPT Pro plans and Business Premium seats |
-| Voice and screen | [Speech on your computer](docs/local.md), screenshots on demand, or a live conversation with Gemini or OpenAI                      | Live screen video and microphone audio in voice mode  |
+| Voice and screen | [Speech on your computer](docs/local.md), screenshots on demand, or a live conversation with Gemini or OpenAI         | Live screen video and microphone audio in voice mode  |
 | Models           | [ChatGPT, Gemini, OpenAI Realtime, OpenRouter, TrustedRouter, local models and compatible APIs](#choose-a-connection) | OpenAI models in ChatGPT                              |
 
 Skydive availability varies by region. See [OpenAI’s access guide](https://learn.chatgpt.com/docs/features/skydive) and [launch announcement](https://openai.com/index/meet-skydive/) for the December 2026 details.
@@ -184,11 +195,11 @@ All 20 warm scrolls went the right way in **262–271 ms**. I used generated spe
 
 ### Which setup should I use?
 
-| I want to…                            | I’d start with                                                                                                                                       | What I measured                                                                                                      |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Get started with live screen sharing  | A [Google AI Studio key](https://aistudio.google.com/apikey) with **Live conversation** turned on. One connection handles voice and screen updates.                 | **1.31 s** to request a label after a color change.                                                                  |
-| Navigate quickly with my ChatGPT plan | **ChatGPT**, with **Turn speech into text on this computer** on. Select Terra if your account offers it.                                                                       | **266 ms** to see a scroll in the test window. A request that needs ChatGPT takes longer.                            |
-| Keep speech and images on my computer | **Keep it on this Mac** or **this PC**, which uses Qwen3-VL 2B. I timed the same model in [Ollama](docs/local.md#ollama). | **1.14 s** for the 2B model to point at a control from a screenshot. Built-in scroll commands skip the vision model. |
+| I want to…                            | I’d start with                                                                                                                                      | What I measured                                                                                                      |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Get started with live screen sharing  | A [Google AI Studio key](https://aistudio.google.com/apikey) with **Live conversation** turned on. One connection handles voice and screen updates. | **1.31 s** to request a label after a color change.                                                                  |
+| Navigate quickly with my ChatGPT plan | **ChatGPT**, with **Turn speech into text on this computer** on. Select Terra if your account offers it.                                            | **266 ms** to see a scroll in the test window. A request that needs ChatGPT takes longer.                            |
+| Keep speech and images on my computer | **Keep it on this Mac** or **this PC**, which uses Qwen3-VL 2B. I timed the same model in [Ollama](docs/local.md#ollama).                           | **1.14 s** for the 2B model to point at a control from a screenshot. Built-in scroll commands skip the vision model. |
 
 Those are three different tasks. [How I timed each one](docs/latency.md)
 
@@ -233,17 +244,17 @@ For “scroll down” I took a shortcut. Whisper starts transcribing while Opens
 
 Choose an AI in setup, or change it later under **Settings → Your AI**. The one you have stays until the new one works. [Compare three setups](docs/fast-voice.md)
 
-| In setup | How it works | What you need |
-| --- | --- | --- |
-| Use ChatGPT | On Mac and Windows, speech becomes text on your computer by default, and simple navigation stays there. Other requests send the text and a screenshot. If [speech to text is off](#who-hears-my-voice), as it is at first on Linux, ChatGPT gets your voice clip instead. | A ChatGPT account. Opensky gets OpenAI’s sign-in program for you if you don’t have Codex. |
-| Keep it on this Mac or this PC | Qwen3-VL 2B and speech recognition both run on your computer. | A 1.9 GB download, once. Mac and Windows. |
-| API key · OpenAI | Sends text and a screenshot on demand, with storage turned off. Starts with `gpt-6.1-terra`. **Live conversation** uses `gpt-realtime-2.1`. | [OpenAI API key](https://platform.openai.com/api-keys). Billed separately from ChatGPT. |
-| API key · Google | Starts with Gemini 4 Live, which streams your voice and screen while you talk. Turn off **Live conversation** to send text and a screenshot on demand with `gemini-4-neon`. | [Google Gemini API key](https://aistudio.google.com/apikey) |
-| API key · OpenRouter | Sends text and a screenshot on demand. Starts with `openai/gpt-6.1-terra`. **Live conversation** uses `google/gemini-3.8-live`. | [OpenRouter key](https://openrouter.ai/settings/keys) |
-| API key · Vercel AI Gateway | Sends text and a screenshot on demand. Starts with `openai/gpt-6.1-terra`. | [AI Gateway key](https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys) |
-| API key · DeepSeek | Sends text and a screenshot on demand. Starts with `deepseek-flash`, with thinking off. | [DeepSeek API key](https://platform.deepseek.com/api_keys) |
-| API key · TrustedRouter | Sends text and a screenshot on demand. Starts with `anthropic/claude-haiku-5.5`. | [TrustedRouter key](https://trustedrouter.com/console/api-keys) |
-| Connect your own server | Sends text and screenshots to your address, and nowhere else. | An address, a model that can see pictures and use tools, and a key if your server needs one. [Ollama and MonstarX Studio](docs/local.md) work this way. |
+| In setup                       | How it works                                                                                                                                                                                                                                                              | What you need                                                                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use ChatGPT                    | On Mac and Windows, speech becomes text on your computer by default, and simple navigation stays there. Other requests send the text and a screenshot. If [speech to text is off](#who-hears-my-voice), as it is at first on Linux, ChatGPT gets your voice clip instead. | A ChatGPT account. Opensky gets OpenAI’s sign-in program for you if you don’t have Codex.                                                               |
+| Keep it on this Mac or this PC | Qwen3-VL 2B and speech recognition both run on your computer.                                                                                                                                                                                                             | A 1.9 GB download, once. Mac and Windows.                                                                                                               |
+| API key · OpenAI               | Sends text and a screenshot on demand, with storage turned off. Starts with `gpt-6.1-terra`. **Live conversation** uses `gpt-realtime-2.1`.                                                                                                                               | [OpenAI API key](https://platform.openai.com/api-keys). Billed separately from ChatGPT.                                                                 |
+| API key · Google               | Starts with Gemini 4 Live, which streams your voice and screen while you talk. Turn off **Live conversation** to send text and a screenshot on demand with `gemini-4-neon`.                                                                                               | [Google Gemini API key](https://aistudio.google.com/apikey)                                                                                             |
+| API key · OpenRouter           | Sends text and a screenshot on demand. Starts with `openai/gpt-6.1-terra`. **Live conversation** uses `google/gemini-3.8-live`.                                                                                                                                           | [OpenRouter key](https://openrouter.ai/settings/keys)                                                                                                   |
+| API key · Vercel AI Gateway    | Sends text and a screenshot on demand. Starts with `openai/gpt-6.1-terra`.                                                                                                                                                                                                | [AI Gateway key](https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys)                                                                   |
+| API key · DeepSeek             | Sends text and a screenshot on demand. Starts with `deepseek-flash`, with thinking off.                                                                                                                                                                                   | [DeepSeek API key](https://platform.deepseek.com/api_keys)                                                                                              |
+| API key · TrustedRouter        | Sends text and a screenshot on demand. Starts with `anthropic/claude-haiku-5.5`.                                                                                                                                                                                          | [TrustedRouter key](https://trustedrouter.com/console/api-keys)                                                                                         |
+| Connect your own server        | Sends text and screenshots to your address, and nowhere else.                                                                                                                                                                                                             | An address, a model that can see pictures and use tools, and a key if your server needs one. [Ollama and MonstarX Studio](docs/local.md) work this way. |
 
 On Linux, the app doesn’t include speech recognition yet. [Add Whisper](docs/local.md#add-voice-with-whisper), use a live conversation, or let ChatGPT hear you if its model understands speech.
 
@@ -367,3 +378,25 @@ I built Opensky with **[GPT-6.3 Astra](https://developers.openai.com/api/docs/mo
 Opensky is an independent project. You can use, change and fork the app under the [MIT license](LICENSE). The desktop drivers, tests and artwork are here too. You don’t need an Opensky account or a private backend. Third-party tools, models and hosted services have their own terms. [Benchmark credits](demo/README.md#credits).
 
 Copyright 2026 Saad Kamal and Opensky contributors.
+
+## Code signing policy
+
+> Status: an application to SignPath Foundation is being prepared. Until it
+> is approved, Windows builds from this repository are **unsigned**.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org) — once approved.
+
+- Only artifacts built by this repository's GitHub Actions release workflow
+  (`.github/workflows/release-windows.yml`) from a version tag are signed.
+  Locally built binaries are never signed or released.
+- Signed artifact: `Opensky-<version>-win-x64-Setup.exe` (and the app
+  executable inside it). Bundled upstream OSS binaries (whisper.cpp,
+  llama.cpp) are included unsigned, as permitted for upstream components.
+- Roles: Authors, Reviewers and Approvers are the repository owner
+  ([@mippipi](https://github.com/mippipi)). Every signing request needs
+  manual approval by the Approver before release.
+- Privacy: this program will not transfer any information to other networked
+  systems unless specifically requested by the user or the person installing
+  or operating it. Optional AI providers chosen by the user receive only
+  what the user sends them; see [SECURITY.md](SECURITY.md).

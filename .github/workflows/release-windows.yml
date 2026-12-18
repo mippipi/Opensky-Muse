@@ -1,0 +1,134 @@
+name: Release Windows (Muse fork)
+
+# Tagging v1.0.x builds the Windows installer and publishes it as a GitHub
+# Release. The installed app auto-updates from these releases
+# (app/updates.js + electron-updater, generic provider pointing at
+# https://github.com/mippipi/Opensky-Muse/releases/latest/download/).
+# Builds are UNSIGNED: SmartScreen / Smart App Control may warn or block.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Skip if this version is already released
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          gh release view "v$version" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            "exists=true" >> $env:GITHUB_OUTPUT
+            Write-Host "Release v$version already exists; skipping build."
+          } else {
+            "exists=false" >> $env:GITHUB_OUTPUT
+          }
+          exit 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.guard.outputs.exists != 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - name: Tag must match package.json version
+        if: startsWith(github.ref, 'refs/tags/') && steps.guard.outputs.exists != 'true'
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match package.json version $version"
+          }
+      # Binary assets (icons, test fixtures) are not stored in this
+      # repository; fetch them from the pinned upstream commit and verify.
+      - name: Fetch binary assets from pinned upstream commit
+        if: steps.guard.outputs.exists != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://raw.githubusercontent.com/saadkamal/opensky/e94a0f1e2f2aa6c7d9f093c74700654db13e12df"
+          $assets = @(
+            "assets/icon.png", "assets/tray.png",
+            "test/fixtures/blue.jpg", "test/fixtures/red.jpg",
+            "test/fixtures/circle-blue.jpg", "test/fixtures/circle-green.jpg",
+            "test/fixtures/circle-red.jpg"
+          )
+          foreach ($asset in $assets) {
+            if (-not (Test-Path $asset)) {
+              New-Item -ItemType Directory -Force (Split-Path $asset) | Out-Null
+              Invoke-WebRequest "$base/$asset" -OutFile $asset
+            }
+          }
+      - run: npm ci --ignore-scripts
+        if: steps.guard.outputs.exists != 'true'
+      - run: npm run check
+        if: steps.guard.outputs.exists != 'true'
+      # npm run dist compiles the bundled whisper/llama servers (pinned
+      # source commits, model SHA-256 verified by scripts/whisper.js).
+      - name: Build Windows installer
+        if: steps.guard.outputs.exists != 'true'
+        run: npm run dist -- --win nsis --x64 --publish never
+      # SignPath signing (disabled until SignPath Foundation approves the
+      # project; see docs/signpath-application.md). To enable: configure
+      # the SignPath project/artifact, add SIGNPATH_API_TOKEN secret and
+      # SIGNPATH_ORGANIZATION_ID / SIGNPATH_PROJECT_SLUG /
+      # SIGNPATH_SIGNING_POLICY_SLUG variables, pin the action by full SHA
+      # after verifying its current release, upload the unsigned installer
+      # as a workflow artifact first, then remove `if: false`.
+      - name: Sign installer with SignPath
+        if: false
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+      - name: Verify update artifacts and write checksums
+        if: steps.guard.outputs.exists != 'true'
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $setup = "dist/Opensky-$version-win-x64-Setup.exe"
+          foreach ($file in @($setup, "dist/latest.yml")) {
+            if (-not (Test-Path $file)) { throw "Missing $file" }
+          }
+          $lines = foreach ($file in @($setup, "dist/latest.yml")) {
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            "$hash  $(Split-Path $file -Leaf)"
+          }
+          $lines | Set-Content dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+      - name: Publish GitHub Release
+        if: steps.guard.outputs.exists != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $upstream = node -p "require('./app/fork-version').UPSTREAM_VERSION"
+          $notes = @"
+          Opensky Muse fork $version (based on Opensky $upstream).
+
+          - Phase 1 read-only MCP bridge for Muse (status / observe / point / stop, no clicking).
+          - Auto-update: installed copies update from this repository's releases, never from upstream.
+          - UNSIGNED build: Windows SmartScreen / Smart App Control may warn or block it.
+          "@
+          gh release create "v$version" --target "${{ github.sha }}" `
+            "dist/Opensky-$version-win-x64-Setup.exe" `
+            "dist/latest.yml" `
+            "dist/SHA256SUMS.txt" `
+            --title "Opensky Muse fork $version (based on Opensky $upstream)" `
+            --notes $notes

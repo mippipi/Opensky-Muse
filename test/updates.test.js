@@ -94,7 +94,7 @@ function fixture(answers, overrides = {}) {
     request: async (url) => {
       assert.match(
         url,
-        /^https:\/\/api.github.com\/repos\/saadkamal\/opensky\/releases\?/,
+        /^https:\/\/api.github.com\/repos\/mippipi\/Opensky-Muse\/releases\?/,
       );
       return Response.json([mac]);
     },
@@ -118,7 +118,7 @@ test("download and restart are separate user choices", async () => {
   assert.equal(engine.autoDownload, false);
   assert.ok(
     events.includes(
-      "https://github.com/saadkamal/opensky/releases/download/v0.10.1/",
+      "https://github.com/mippipi/Opensky-Muse/releases/download/v0.10.1/",
     ),
   );
   assert.ok(!events.includes("install"));
@@ -167,7 +167,7 @@ test("a source build only opens the official release page", async () => {
   await client.check();
   assert.equal(
     target,
-    "https://github.com/saadkamal/opensky/releases/tag/v0.10.1",
+    "https://github.com/mippipi/Opensky-Muse/releases/tag/v0.10.1",
   );
   assert.deepEqual(events, ["View release"]);
 });
@@ -184,7 +184,7 @@ async function daily(answers = [], overrides = {}) {
   return { ...all, offers };
 }
 const address =
-  "https://github.com/saadkamal/opensky/releases/download/v0.10.1/";
+  "https://github.com/mippipi/Opensky-Muse/releases/download/v0.10.1/";
 test("a daily check downloads quietly and then offers a restart", async () => {
   const shown = [];
   const { client, events, engine, offers } = await daily([], {
@@ -238,7 +238,7 @@ test("a copy that can’t replace itself gets a link and no download", async () 
   await client.page();
   assert.equal(
     opened,
-    "https://github.com/saadkamal/opensky/releases/tag/v0.10.1",
+    "https://github.com/mippipi/Opensky-Muse/releases/tag/v0.10.1",
   );
 });
 test("a daily check that fails says nothing and tries again", async () => {
@@ -459,4 +459,35 @@ test("an updater error while the restart prompt is open invalidates its confirma
   assert.ok(events.includes("View releases"));
   assert.ok(!events.includes("stop"));
   assert.ok(!events.includes("install"));
+});
+
+test("fork updates come from the Muse fork repository, never upstream", () => {
+  const { repository } = require("../app/updates");
+  assert.equal(repository, "mippipi/Opensky-Muse");
+  const pkg = require("../package.json");
+  assert.equal(
+    pkg.build.publish.url,
+    "https://github.com/mippipi/Opensky-Muse/releases/latest/download/",
+  );
+  assert.equal(pkg.build.publish.publisherName, undefined);
+  // Fork versioning: 1.0.x, so a newer fork release is offered and an
+  // upstream 0.9.x release never replaces the bridge build.
+  assert.match(pkg.version, /^1\.0\.\d+$/);
+  const next = findUpdate(
+    [release("1.0.4", "win-x64-Setup.exe", "latest.yml")],
+    pkg.version,
+    "win32",
+    "x64",
+  );
+  assert.equal(next.version, "1.0.4");
+  assert.ok(next.automatic);
+});
+
+test("display version names the upstream base without touching semver", () => {
+  const { UPSTREAM_VERSION, displayVersion } = require("../app/fork-version");
+  assert.match(UPSTREAM_VERSION, /^\d+\.\d+\.\d+$/);
+  assert.equal(
+    displayVersion("1.0.3"),
+    `1.0.3 (based on Opensky ${UPSTREAM_VERSION})`,
+  );
 });

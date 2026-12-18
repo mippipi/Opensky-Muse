@@ -84,6 +84,7 @@ const { Setup } = require("./setup-window");
 const { Presence } = require("./presence");
 const { normalizeBaseUrl } = require("./gateway-url");
 const { Updates } = require("./updates");
+const { UPSTREAM_VERSION, displayVersion } = require("./fork-version");
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds, onlyRoom } = require("./bar-bounds");
 const {
@@ -95,6 +96,7 @@ const {
   watchActiveWindow,
 } = require("./visibility");
 const { Pointer, Unseen } = require("./pointer");
+const { raiseOverlay, showBridgePoint } = require("./overlay-point");
 const { Guard, needsReview } = require("./controls/guard");
 const { Answer } = require("./controls/answer");
 const {
@@ -127,6 +129,13 @@ const {
   macText,
 } = require("./input-guard");
 const { language, translate } = require("./i18n");
+const {
+  McpBridge,
+  DEFAULT_PORT: MCP_BRIDGE_PORT,
+  hashToken,
+  generateToken,
+} = require("./mcp-bridge");
+const crypto = require("node:crypto");
 let locale = "en";
 const tr = (text, values) => translate(locale, text, values);
 let visibility;
@@ -441,6 +450,121 @@ async function navigate(command) {
     if (numberedEpoch === token) numberedEpoch = undefined;
   }
 }
+// Phase 1 Muse bridge: observation and pointing only. The handlers below
+// deliberately have no path to click, scroll, type, press, open, shell, file,
+// clipboard or recording code.
+let mcpBridge = null;
+function bridgeScreenshot(frame) {
+  const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(
+    frame || "",
+  );
+  if (!match) return null;
+  const image = nativeImage.createFromDataURL(frame);
+  const size = image.isEmpty() ? {} : image.getSize();
+  return {
+    mimeType: match[1],
+    data: match[2],
+    width: size.width || null,
+    height: size.height || null,
+  };
+}
+function createMcpBridge() {
+  return new McpBridge({
+    version: app.getVersion(),
+    port: MCP_BRIDGE_PORT,
+    allowedHostSuffixes: [".ts.net"],
+    getTokenRecord: () => config.mcpBridgeToken || null,
+    handlers: {
+      async status() {
+        const front = frontApp();
+        return {
+          opensky_version: app.getVersion(),
+          upstream_base_version: UPSTREAM_VERSION,
+          platform: process.platform,
+          front_app: front?.name || null,
+          busy: Boolean(busy),
+          voice_active: Boolean(voice),
+          approval_pending: reviewing(),
+          screen_locked: null,
+          local_approval_required_for_actions: true,
+        };
+      },
+      async observe({ includeScreenshot, includeControls, maxControls }) {
+        if (busy || voice || live)
+          throw Error("Opensky is busy. Stop the current session first.");
+        const [frame, items] = await Promise.all([
+          includeScreenshot ? media("frame") : Promise.resolve(null),
+          includeControls ? guard.map() : Promise.resolve([]),
+        ]);
+        const screenshot = includeScreenshot ? bridgeScreenshot(frame) : null;
+        if (includeScreenshot && !screenshot)
+          throw Error("Screen capture failed.");
+        const front = frontApp();
+        const windowToken = await guard.looked.catch(() => "");
+        const controls = items.slice(0, maxControls).map((item) => ({
+          name: item.name,
+          role: item.role,
+          center: { x: item.x, y: item.y },
+          bounds: {
+            x: item.left,
+            y: item.top,
+            width: item.w,
+            height: item.h,
+          },
+          enabled: true,
+        }));
+        const fingerprint = crypto
+          .createHash("sha256")
+          .update(screenshot?.data || "")
+          .update(JSON.stringify(controls))
+          .digest("hex");
+        return {
+          frontApp: front?.name || null,
+          windowHash: windowToken
+            ? crypto.createHash("sha256").update(windowToken).digest("hex")
+            : null,
+          fingerprint,
+          controls,
+          screenshot,
+        };
+      },
+      async point({ x, y, name }) {
+        clearTimeout(clearMarks);
+        clearTimeout(pointerTimer);
+        pointing = true;
+        clearMarks = showBridgePoint({
+          overlay,
+          bounds: shared().bounds,
+          workArea: shared().workArea,
+          x,
+          y,
+          name,
+          clear: clearOverlay,
+        });
+        if (!clearMarks) {
+          pointing = false;
+          throw Error("Pointer overlay is unavailable.");
+        }
+      },
+      async stop() {
+        clearOverlay();
+      },
+    },
+  });
+}
+async function syncMcpBridge() {
+  const shouldRun =
+    !waylandOnly &&
+    config.mcpBridgeEnabled === true &&
+    Boolean(config.mcpBridgeToken?.hash);
+  if (!shouldRun) {
+    await mcpBridge?.stop();
+    mcpBridge = null;
+    return;
+  }
+  if (!mcpBridge) mcpBridge = createMcpBridge();
+  await mcpBridge.start();
+}
 const permissionState = () =>
   permissions(
     process.platform,
@@ -554,7 +678,14 @@ function change(name, value) {
   const next = setOption(config, name, value);
   if (name === "autoListen" && value && config.voice === false)
     throw Error("Turn on Voice first.");
+  if (name === "mcpBridgeEnabled" && value && !config.mcpBridgeToken?.hash)
+    throw Error("Generate a Muse bridge key first.");
   write(next);
+  if (name === "mcpBridgeEnabled")
+    syncMcpBridge().catch(() => {
+      write({ ...config, mcpBridgeEnabled: false });
+      refreshSettings();
+    });
   if (name === "automaticUpdates") updates.schedule(value);
   if (name === "show") applyPresence();
   // These shape a session, so the next request starts a new one.
@@ -578,7 +709,7 @@ function settings() {
   const loginStatus = login.status();
   const connection = provider();
   return {
-    version: app.getVersion(),
+    version: displayVersion(app.getVersion()),
     packaged: app.isPackaged,
     automaticUpdates: config.automaticUpdates !== false,
     updatesItself: updates.installs(),
@@ -598,6 +729,12 @@ function settings() {
     slow: !!config.slow,
     reviewMode: reviewMode(),
     shareControls: config.shareControls === true,
+    mcpBridge: {
+      enabled: config.mcpBridgeEnabled === true,
+      hasToken: Boolean(config.mcpBridgeToken?.hash),
+      listening: Boolean(mcpBridge?.listening),
+      port: MCP_BRIDGE_PORT,
+    },
     // Only these desktops can name their buttons.
     controlNames: !driver.hypr && !driver.gnome,
     pointerMode: pointerMode(config.pointerMode),
@@ -653,6 +790,32 @@ function handle(name, fn) {
   });
 }
 handle("set", change);
+handle("mcpBridge", async (action) => {
+  if (action === "generate") {
+    const token = generateToken();
+    write({
+      ...config,
+      mcpBridgeToken: {
+        ...hashToken(token),
+        createdAt: new Date().toISOString(),
+      },
+    });
+    await syncMcpBridge();
+    refreshSettings();
+    // Returned once to Opensky's own settings window for Secure Vault entry.
+    // Only the salted hash is stored; the token is never logged.
+    return { token, settings: settings() };
+  }
+  if (action === "revoke") {
+    const next = { ...config, mcpBridgeEnabled: false };
+    delete next.mcpBridgeToken;
+    write(next);
+    await syncMcpBridge();
+    refreshSettings();
+    return { settings: settings() };
+  }
+  throw Error("Unknown Muse bridge action.");
+});
 handle("account", (login) => account(login === true));
 handle("checkUpdates", checkForUpdates);
 handle("startAtLogin", (enabled) => {
@@ -1280,8 +1443,7 @@ async function takeMedia(kind, arg) {
 }
 function mark(s) {
   if (!overlay || overlay.isDestroyed()) return;
-  if (!overlay.isVisible()) overlay.setBounds(shared().bounds);
-  overlay.showInactive();
+  raiseOverlay(overlay, shared().bounds);
   overlay.webContents.send("mark", s);
   clearTimeout(clearMarks);
   clearTimeout(pointerTimer);
@@ -1296,10 +1458,9 @@ async function showPointer({ x, y }) {
   if (!overlay || overlay.isDestroyed()) return;
   clearTimeout(pointerTimer);
   clearTimeout(clearMarks);
-  if (!overlay.isVisible()) overlay.setBounds(shared().bounds);
   pointing = true;
+  raiseOverlay(overlay, shared().bounds);
   overlay.setContentProtection(true);
-  overlay.showInactive();
   const slow = !!config.slow;
   overlay.webContents.send("mark", { action: "pointer", x, y, slow });
   await delay(slow ? 720 : 220);
@@ -2279,6 +2440,8 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  mcpBridge?.stop().catch(() => {});
+  mcpBridge = null;
   numbers.clear();
   guard.reset();
   epoch++;
@@ -2423,6 +2586,10 @@ else
     presence = new Presence({ state: presenceState, choose, open: show, tr });
     applyPresence();
     if (!waylandOnly) updates.schedule(config.automaticUpdates);
+    syncMcpBridge().catch(() => {
+      write({ ...config, mcpBridgeEnabled: false });
+      refreshSettings();
+    });
     // macOS activates the app on its first launch. That must not reveal a
     // login start; a later Dock click still opens the bar.
     app.on("activate", (_, visible) => {
