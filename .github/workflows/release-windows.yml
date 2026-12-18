@@ -72,29 +72,14 @@ jobs:
         if: steps.guard.outputs.exists != 'true'
       - run: npm run check
         if: steps.guard.outputs.exists != 'true'
-      # electron-builder 26 + cross-spawn 7.1.x breaks argument quoting
-      # through the bundled makensis.cmd (fixed upstream in 27 by launching
-      # makensis.exe directly). Install NSIS and point electron-builder at
-      # a legacy-layout copy so it launches makensis.exe itself.
-      - name: Install NSIS for direct makensis.exe build
-        if: steps.guard.outputs.exists != 'true'
-        shell: pwsh
-        run: |
-          choco install nsis -y --no-progress
-          $src = "C:\Program Files (x86)\NSIS"
-          if (-not (Test-Path "$src\makensis.exe")) { throw "makensis.exe not found under $src" }
-          $dst = Join-Path $PWD "nsis-legacy"
-          New-Item -ItemType Directory -Force "$dst\Bin" | Out-Null
-          Copy-Item "$src\*" $dst -Recurse -Force
-          Copy-Item "$src\makensis.exe" "$dst\Bin\makensis.exe" -Force
-          if (-not (Test-Path "$dst\Bin\makensis.exe")) { throw "copied makensis.exe missing" }
-          Get-ChildItem $dst | Select-Object -ExpandProperty Name
+      # package.json pins toolsets.nsis "0.0.0" (legacy bundle): the
+      # unified bundle's makensis.cmd breaks under electron-builder 26 +
+      # cross-spawn 7.1.x argument quoting, while the legacy bundle
+      # launches Bin/makensis.exe directly.
       # npm run dist compiles the bundled whisper/llama servers (pinned
       # source commits, model SHA-256 verified by scripts/whisper.js).
       - name: Build Windows installer
         if: steps.guard.outputs.exists != 'true'
-        env:
-          ELECTRON_BUILDER_NSIS_DIR: ${{ github.workspace }}\nsis-legacy
         run: npm run dist -- --win nsis --x64 --publish never
       # SignPath signing (disabled until SignPath Foundation approves the
       # project; see docs/signpath-application.md). To enable: configure
