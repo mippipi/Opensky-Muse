@@ -88,6 +88,7 @@ jobs:
           Copy-Item "$src\*" $dst -Recurse -Force
           Copy-Item "$src\makensis.exe" "$dst\Bin\makensis.exe" -Force
           if (-not (Test-Path "$dst\Bin\makensis.exe")) { throw "copied makensis.exe missing" }
+          $env:NSISDIR = $dst
           & "$dst\Bin\makensis.exe" /VERSION
           if ($LASTEXITCODE -ne 0) { throw "makensis /VERSION failed" }
       # npm run dist compiles the bundled whisper/llama servers (pinned
