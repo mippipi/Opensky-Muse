@@ -25,14 +25,16 @@ const builds =
         // Opensky retries with --no-gpu if the card cannot be used.
         "whisper-server.exe": ["-DGGML_AVX2=ON", "-DGGML_VULKAN=ON"],
         // Some Celeron and Pentium PCs have no AVX. Opensky switches to this
-        // copy if the first one stops on an unsupported instruction.
+        // copy if the first one stops on an unsupported instruction. It stays
+        // processor-only: those PCs rarely have a usable graphics card, and
+        // the Vulkan shader build path overflows Windows path limits under
+        // this longer program name.
         "whisper-server-compat.exe": [
           "-DGGML_AVX=OFF",
           "-DGGML_AVX2=OFF",
           "-DGGML_BMI2=OFF",
           "-DGGML_FMA=OFF",
           "-DGGML_F16C=OFF",
-          "-DGGML_VULKAN=ON",
         ],
       }
     : { "whisper-server": [] };
