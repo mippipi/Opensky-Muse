@@ -7,9 +7,13 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { wave } = require("./speech");
 
 // scripts/whisper.js builds these files for the installer.
-const model = "ggml-small-q5_1.bin";
+// large-v3-turbo keeps the large-v3 encoder (where most accuracy comes
+// from) with a much smaller decoder, so it hears Japanese far better than
+// small while staying fast on the graphics card. q5_0 keeps it near the
+// size of medium q5_0.
+const model = "ggml-large-v3-turbo-q5_0.bin";
 const modelDigest =
-  "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
+  "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
 function programs(platform) {
   return platform === "win32"
     ? ["whisper-server.exe", "whisper-server-compat.exe"]

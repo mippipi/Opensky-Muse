@@ -20,7 +20,7 @@ for server in whisper/whisper-server llama/llama-server; do
   codesign --verify --strict "$app/Contents/Resources/$server"
   grep -F '(runtime)' <<< "$(codesign --display --verbose=4 "$app/Contents/Resources/$server" 2>&1)"
 done
-test -s "$app/Contents/Resources/whisper/ggml-small-q5_1.bin"
+test -s "$app/Contents/Resources/whisper/ggml-large-v3-turbo-q5_0.bin"
 signature=$(codesign --display --verbose=4 "$app" 2>&1)
 grep -F 'Authority=Developer ID Application:' <<< "$signature"
 grep -F '(runtime)' <<< "$signature"
