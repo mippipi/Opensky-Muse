@@ -143,3 +143,4 @@ UI Automation経路から取得し、編集可能テキストやパスワード�
 このローカルビルドは署名なしです。WindowsのSmart App Controlで止まる可能性が
 あります。この試作品のためにSmart App Controlを無効化せず、署名済みビルドを
 使うか、確認済みソースからOMEN PC上でビルドしてください。
+
