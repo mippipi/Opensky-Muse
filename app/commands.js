@@ -142,6 +142,118 @@ const chineseCommands = (language = "auto") =>
   ["auto", "zh", "zh-Hans", "zh-Hant"].includes(language);
 const arrows = { 左: "left", 右: "right", 上: "up", 下: "down" };
 
+// Japanese direct commands, exact phrases only so ordinary Japanese
+// sentences still reach the model. App names resolve to the same
+// allowlist/programs the English "open" command uses.
+const japaneseApps = {
+  エクセル: "excel",
+  excel: "excel",
+  マイクロソフトエクセル: "excel",
+  ワード: "word",
+  word: "word",
+  マイクロソフトワード: "word",
+  エッジ: "edge",
+  edge: "edge",
+  マイクロソフトエッジ: "edge",
+  "vs code": "vscode",
+  vscode: "vscode",
+  ブイエスコード: "vscode",
+  "visual studio code": "vscode",
+  チームズ: "teams",
+  teams: "teams",
+  ワッツアップ: "whatsapp",
+  whatsapp: "whatsapp",
+  電卓: "calculator",
+  メモ帳: "notepad",
+  クローム: "chrome",
+  chrome: "chrome",
+  グーグルクローム: "chrome",
+  "google chrome": "chrome",
+  ブラウザ: "browser",
+  設定: "settings",
+  メール: "mail",
+  カレンダー: "calendar",
+  エクスプローラー: "files",
+  ファイル: "files",
+  音楽: "music",
+  カメラ: "camera",
+  スラック: "slack",
+  スポティファイ: "spotify",
+  デスクトップ: "desktop",
+  ダウンロード: "downloads",
+  ドキュメント: "documents",
+  ピクチャ: "pictures",
+  ビデオ: "videos",
+};
+const japaneseKeys = {
+  エンター: "enter",
+  エンターキー: "enter",
+  エスケープ: "escape",
+  エスケープキー: "escape",
+  タブ: "tab",
+  タブキー: "tab",
+  スペース: "space",
+  スペースキー: "space",
+  バックスペース: "backspace",
+  バックスペースキー: "backspace",
+  デリート: "delete",
+  デリートキー: "delete",
+  削除キー: "delete",
+  上矢印: "up",
+  上矢印キー: "up",
+  下矢印: "down",
+  下矢印キー: "down",
+  左矢印: "left",
+  左矢印キー: "left",
+  右矢印: "right",
+  右矢印キー: "right",
+  ホーム: "home",
+  ホームキー: "home",
+  エンド: "end",
+  エンドキー: "end",
+  ページアップ: "pageup",
+  ページダウン: "pagedown",
+};
+function japanese(input, language, platform) {
+  if (![undefined, "auto", "ja"].includes(language)) return;
+  const text = input.trim().replace(/[。！.!]+$/, "");
+  const open =
+    /^(.+?)(?:のアプリ|アプリ)?(?:を|は)?(?:起動して|起動|開いて|立ち上げて|立ち上げる)$/.exec(
+      text,
+    );
+  if (open) {
+    const name = japaneseApps[open[1].trim().toLowerCase()];
+    if (
+      name &&
+      (folders.includes(name) ||
+        Object.hasOwn(programs, name) ||
+        (platform === "win32" && windowsApps.includes(name)))
+    )
+      return { action: "open", text: name };
+    return;
+  }
+  if (/^(?:クリックして|クリック)$/.test(text)) return { action: "click" };
+  if (/^右クリック(?:して)?$/.test(text)) return { action: "right_click" };
+  if (/^ダブルクリック(?:して)?$/.test(text)) return { action: "double_click" };
+  const scroll =
+    /^(少し)?(上|下)(?:に|へ)?スクロール(?:して)?$/.exec(text) ||
+    /^スクロール(アップ|ダウン)(?:して)?$/.exec(text);
+  if (scroll) {
+    const up = scroll[2] === "上" || scroll[1] === "アップ";
+    const small = scroll[1] === "少し";
+    return { action: "scroll", dy: (up ? -1 : 1) * (small ? 200 : 600) };
+  }
+  const key = /^(.+?)(?:を)?押して$/.exec(text);
+  if (key && Object.hasOwn(japaneseKeys, key[1].trim()))
+    return { action: "press", text: japaneseKeys[key[1].trim()] };
+  const typed =
+    /^「([\s\S]+)」と入力して$/.exec(text) ||
+    /^([\s\S]+)と入力して$/.exec(text);
+  if (typed && typed[1].trim()) return { action: "type", text: typed[1] };
+  const record = /^(\d+)秒(?:間)?録画して$/.exec(text);
+  if (record) return { action: "record", seconds: +record[1] };
+}
+
 function local(input, language, platform = process.platform) {
   const typed = /^type ([\s\S]+)$/i.exec(input.trimStart());
   if (typed && typed[1].trim()) return { action: "type", text: typed[1] };
@@ -157,6 +269,8 @@ function local(input, language, platform = process.platform) {
     const arrow = /^按下?向([左右上下])[键鍵][。！.!]?$/.exec(input.trim());
     if (arrow) return { action: "press", text: arrows[arrow[1]] };
   }
+  const ja = japanese(input, language, platform);
+  if (ja) return ja;
   const text = spoken(input);
   // "Open up Safari", "open the calculator app" and "open my pictures folder".
   const open =

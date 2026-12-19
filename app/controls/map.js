@@ -117,6 +117,19 @@ function pointTarget(text, language = "auto", limit = 96) {
       command,
     )?.[1];
   if (label) return label.length <= limit ? { label } : undefined;
+  // Japanese pointing: "〜を指して". Translate the few words the local
+  // model handles poorly in Japanese; keep the rest of the label as said.
+  const ja =
+    /^(.{1,158}?)(?:を|に)?(?:指して|指し示して|指差して|ポイントして)[。！？.!?]?$/
+      .exec(command)?.[1]
+      ?.trim();
+  if (ja && !/[、。！？、；,.!?;\p{Cc}\p{Cf}]/u.test(ja)) {
+    const translated = ja
+      .replace(/^(?:＝|=|イコール)ボタン$/, "equals button")
+      .replace(/ボタン$/, " button")
+      .trim();
+    if (translated.length <= limit) return { label: translated };
+  }
   if (!["auto", "zh", "zh-Hans", "zh-Hant"].includes(language)) return;
   // Only accept a single named button. Keep other requests intact for the model.
   const match = /^[请請]?指出(.{1,158})(按钮|按鈕)[。！？.!?]?$/.exec(command);
