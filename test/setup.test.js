@@ -236,6 +236,23 @@ test("the model server is private to Opensky and never goes online", () => {
   assert.equal(after("--host"), "127.0.0.1");
   assert.equal(after("--api-prefix"), "/secret");
   assert.ok(args.includes("--offline"));
+  // Every layer goes to the graphics card when there is one.
+  assert.equal(after("--n-gpu-layers"), "99");
+});
+
+test("the model falls back to the processor without a graphics card", async () => {
+  const server = new ModelServer("programs", "models");
+  let tries = 0;
+  server.open = async () => {
+    tries++;
+    if (server.gpu) throw Error("no Vulkan device");
+    return "http://127.0.0.1:9/secret";
+  };
+  assert.equal(await server.launch(), "http://127.0.0.1:9/secret");
+  assert.equal(server.gpu, false);
+  const args = server.args(9, "/secret");
+  assert.equal(args[args.indexOf("--n-gpu-layers") + 1], "0");
+  assert.ok(tries > 1);
 });
 
 test("every problem names a way forward", () => {

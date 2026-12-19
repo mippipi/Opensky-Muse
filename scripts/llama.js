@@ -1,5 +1,7 @@
 // Build the server for the private model that runs on this computer. People
 // download the model itself when they choose it, so it isn't in the installer.
+const fs = require("node:fs");
+const path = require("node:path");
 const { compile, folder, os, platform } = require("./native-build");
 const { program } = require("../app/on-device");
 
@@ -31,11 +33,26 @@ else
         ...off.map((name) => "-D" + name + "=OFF"),
         "-DLLAMA_BUILD_TOOLS=ON",
         "-DLLAMA_BUILD_SERVER=ON",
-        ...(platform === "win32" ? ["-DGGML_AVX2=ON"] : []),
+        // Windows gets Vulkan so the model can use the graphics card;
+        // macOS already builds Metal in native-build.js. Building needs
+        // the Vulkan SDK (headers, glslc) on Windows.
+        ...(platform === "win32" ? ["-DGGML_AVX2=ON", "-DGGML_VULKAN=ON"] : []),
       ],
       builds: { [program(platform)]: [] },
       output: folder("llama"),
     });
+    if (platform === "win32") {
+      // Ship the Vulkan loader beside the server. Without it, a PC with
+      // no Vulkan driver could not start the server at all, even to fall
+      // back to the processor.
+      const sdk = process.env.VULKAN_SDK;
+      const loader = sdk && path.join(sdk, "Bin", "vulkan-1.dll");
+      if (!loader || !fs.existsSync(loader))
+        throw Error(
+          "VULKAN_SDK must point at the Vulkan SDK so vulkan-1.dll can ship with the model server.",
+        );
+      fs.copyFileSync(loader, path.join(folder("llama"), "vulkan-1.dll"));
+    }
   } catch (e) {
     console.error(e.message);
     process.exitCode = 1;

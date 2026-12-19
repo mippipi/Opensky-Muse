@@ -57,6 +57,19 @@ jobs:
           node-version: 24
       - run: node scripts/check-lockfile.js
       - run: npm ci --ignore-scripts
+      # The model server builds with Vulkan so it can use the graphics
+      # card. That needs the Vulkan SDK (headers and glslc) at build time.
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          $version = "1.4.357.0"
+          $exe = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$version.exe"
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" -OutFile $exe
+          & $exe --root "C:\VulkanSDK\$version" --accept-licenses --default-answer --confirm-command install
+          if ($LASTEXITCODE -ne 0) { throw "Vulkan SDK installer exited with $LASTEXITCODE" }
+          if (-not (Test-Path "C:\VulkanSDK\$version\Bin\glslc.exe")) { throw "glslc.exe missing after Vulkan SDK install" }
+          "VULKAN_SDK=C:\VulkanSDK\$version" >> $env:GITHUB_ENV
+          "C:\VulkanSDK\$version\Bin" >> $env:GITHUB_PATH
       - run: npm run servers
       - name: Transcribe a recording and load the vision server
         shell: bash

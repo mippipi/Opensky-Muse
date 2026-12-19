@@ -2,14 +2,14 @@ const { createHash } = require("node:crypto");
 const { existsSync, readdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { files, model, modelDigest } = require("../app/whisper");
-const { program } = require("../app/on-device");
+const { files: llamaFiles } = require("../app/on-device");
 
 // The programs beside the app are signed with it. Compare each whole folder, so
 // nothing left over from an earlier build can ship.
 function verifyPrograms(root, platform, digest = modelDigest) {
   const folders = {
     whisper: files(platform),
-    llama: [program(platform), "LICENSE"],
+    llama: llamaFiles(platform),
   };
   for (const [name, expected] of Object.entries(folders)) {
     const dir = join(root, name);

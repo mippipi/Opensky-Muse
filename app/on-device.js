@@ -8,6 +8,13 @@ const { download } = require("./download");
 
 const program = (platform) =>
   platform === "win32" ? "llama-server.exe" : "llama-server";
+// The Windows build uses Vulkan for the graphics card. Its loader ships
+// beside the server, so a PC with no Vulkan driver can still start it and
+// fall back to the processor instead of failing to load at all.
+const files = (platform) =>
+  platform === "win32"
+    ? [program(platform), "vulkan-1.dll", "LICENSE"]
+    : [program(platform), "LICENSE"];
 const source =
   "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/";
 const model = {
@@ -35,6 +42,9 @@ class ModelServer extends PackagedServer {
     const { platform = process.platform } = options;
     super(dir, { timeout: 120000, ...options, list: [program(platform)] });
     this.models = models;
+    // Ask for every layer on the graphics card first. A PC where that
+    // cannot start retries on the processor (see launch).
+    this.gpu = true;
   }
   available() {
     return fs.existsSync(path.join(this.dir, this.programs[0]));
@@ -50,10 +60,24 @@ class ModelServer extends PackagedServer {
       ["--api-prefix", prefix],
       ["--model", model.files[0].name, "--mmproj", model.files[1].name],
       ["--ctx-size", "8192", "--parallel", "1"],
+      ["--n-gpu-layers", this.gpu ? "99" : "0"],
       ["--offline", "--no-webui", "--jinja"],
     ].flat();
   }
   async warm() {}
+  async launch() {
+    try {
+      return await super.launch();
+    } catch (error) {
+      // No usable graphics card, or not enough graphics memory: the model
+      // still runs on the processor, just slower. A timeout already waited
+      // the full two minutes, so don't make someone wait through another.
+      if (!this.gpu || this.closed || error.name === "TimeoutError")
+        throw error;
+      this.gpu = false;
+      return super.launch();
+    }
+  }
 }
 
 // One download at a time, and one answer to “where are we”.
@@ -178,4 +202,4 @@ class OnDevice {
     this.server.close();
   }
 }
-module.exports = { OnDevice, ModelServer, model, program, total };
+module.exports = { OnDevice, ModelServer, model, program, files, total };

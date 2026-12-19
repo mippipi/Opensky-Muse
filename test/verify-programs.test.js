@@ -6,7 +6,7 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { verifyPrograms } = require("../scripts/verify-programs");
 const { files, model } = require("../app/whisper");
-const { program } = require("../app/on-device");
+const { files: llamaFiles } = require("../app/on-device");
 const { build } = require("../package.json");
 
 const digest = createHash("sha256").update("model").digest("hex");
@@ -16,7 +16,7 @@ for (const [platform, key] of [
 ]) {
   const folders = {
     whisper: files(platform),
-    llama: [program(platform), "LICENSE"],
+    llama: llamaFiles(platform),
   };
   test(`${key} packages only the expected speech and model files`, (t) => {
     const root = fs.mkdtempSync(join(tmpdir(), "opensky-programs-"));
