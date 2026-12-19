@@ -99,7 +99,11 @@ const {
   watchActiveWindow,
 } = require("./visibility");
 const { Pointer, Unseen } = require("./pointer");
-const { raiseOverlay, showBridgePoint } = require("./overlay-point");
+const {
+  overlayMark,
+  raiseOverlay,
+  showBridgePoint,
+} = require("./overlay-point");
 const { Guard, needsReview } = require("./controls/guard");
 const { Answer } = require("./controls/answer");
 const {
@@ -1565,8 +1569,11 @@ async function takeMedia(kind, arg) {
 }
 function mark(s) {
   if (!overlay || overlay.isDestroyed()) return;
-  raiseOverlay(overlay, shared().bounds);
-  overlay.webContents.send("mark", s);
+  // Confine the overlay to the work area so drawing a mark never covers
+  // the taskbar; overlayMark converts the coordinates to match.
+  const placed = overlayMark(s, shared());
+  raiseOverlay(overlay, placed.overlayBounds);
+  overlay.webContents.send("mark", placed.mark);
   clearTimeout(clearMarks);
   clearTimeout(pointerTimer);
   if (s.action !== "numbers") clearMarks = setTimeout(clearOverlay, 7000);
@@ -1581,10 +1588,11 @@ async function showPointer({ x, y }) {
   clearTimeout(pointerTimer);
   clearTimeout(clearMarks);
   pointing = true;
-  raiseOverlay(overlay, shared().bounds);
+  const placed = overlayMark({ action: "pointer", x, y }, shared());
+  raiseOverlay(overlay, placed.overlayBounds);
   overlay.setContentProtection(true);
   const slow = !!config.slow;
-  overlay.webContents.send("mark", { action: "pointer", x, y, slow });
+  overlay.webContents.send("mark", { ...placed.mark, slow });
   await delay(slow ? 720 : 220);
 }
 function tapPointer() {
@@ -1797,9 +1805,8 @@ async function execute(steps, localOnly, resolveStep, bridge = false) {
       await stays?.();
     };
     // It arrives while the target is checked, and before any question.
-    // Bridge actions never raise the own-pointer overlay: it covers the
-    // full display bounds, taskbar included, unlike bridge pointing which
-    // is confined to the work area.
+    // Bridge actions never raise the own-pointer overlay; bridge pointing
+    // alone shows it, confined to the work area like every other mark.
     const shown =
       ownPointer && !bridge && s.x != null && (a === "move" || pointerInput)
         ? showPointer(s)
@@ -2651,7 +2658,7 @@ else
     overlay = windowFor("overlay", {
       focusable: false,
       ...(mac ? { type: "panel" } : type),
-      ...primary().bounds,
+      ...primary().workArea,
     });
     overlay.setIgnoreMouseEvents(true);
     if (process.platform === "win32") {

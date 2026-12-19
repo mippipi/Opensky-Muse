@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { raiseOverlay, showBridgePoint } = require("../app/overlay-point");
+const {
+  overlayMark,
+  raiseOverlay,
+  showBridgePoint,
+} = require("../app/overlay-point");
 
 function fakeOverlay() {
   const calls = [];
@@ -125,10 +129,54 @@ test("bridge actions never raise the full-bounds own-pointer overlay", () => {
     require("node:path").join(__dirname, "..", "app", "main.js"),
     "utf8",
   );
-  // showPointer raises the overlay over shared().bounds (taskbar included);
-  // bridge clicks must not, or the taskbar disappears under it.
+  // Bridge clicks never raise the own-pointer overlay at all.
   assert.match(
     main,
     /ownPointer && !bridge && s\.x != null && \(a === "move" \|\| pointerInput\)/,
   );
+});
+
+test("own marks are confined to the work area with converted coordinates", () => {
+  const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+  const label = overlayMark(
+    { action: "label", text: "Save", x: 500, y: 500 },
+    { bounds, workArea },
+  );
+  assert.deepEqual(label.overlayBounds, workArea);
+  assert.equal(label.mark.x, 500);
+  assert.ok(Math.abs(label.mark.y - (500 * 1080) / 1032) < 1e-9);
+  const box = overlayMark(
+    { action: "box", x: 100, y: 100, w: 200, h: 100 },
+    { bounds, workArea },
+  );
+  assert.equal(box.mark.w, 200);
+  assert.ok(Math.abs(box.mark.h - (100 * 1080) / 1032) < 1e-9);
+});
+
+test("a mark aimed at the taskbar rests at the work area edge", () => {
+  const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+  // y=985 is on the taskbar (below the 1032px work area of a 1080px screen).
+  const pointer = overlayMark(
+    { action: "pointer", x: 252, y: 985 },
+    { bounds, workArea },
+  );
+  assert.deepEqual(pointer.overlayBounds, workArea);
+  assert.equal(pointer.mark.y, 1000);
+  const numbers = overlayMark(
+    { action: "numbers", points: [{ x: 100, y: 1050 }] },
+    { bounds, workArea },
+  );
+  assert.deepEqual(numbers.mark.points, [{ x: 100, y: 1032 }]);
+});
+
+test("main raises the overlay over the work area, never full bounds", () => {
+  const main = require("node:fs").readFileSync(
+    require("node:path").join(__dirname, "..", "app", "main.js"),
+    "utf8",
+  );
+  assert.doesNotMatch(main, /raiseOverlay\(overlay, shared\(\)\.bounds\)/);
+  assert.match(main, /overlayMark\(s, shared\(\)\)/);
+  assert.match(main, /\.\.\.primary\(\)\.workArea/);
 });
