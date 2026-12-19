@@ -607,6 +607,12 @@ const pages = {
         bridge.actionsEnabled,
         attempt((on) => set("mcpBridgeActionsEnabled", on)),
       ),
+      toggles(
+        "Allow Muse privileged actions / Museの特権操作を許可",
+        "Shell, files, clipboard, recording, any program. On: no approval. Off: approve each action on this PC / コマンド実行・ファイル・クリップボード・録画・任意プログラム起動。オン: 承認なし。オフ: 操作ごとにこのPCで承認",
+        bridge.privilegedEnabled,
+        attempt((on) => set("mcpBridgePrivilegedEnabled", on)),
+      ),
       row(
         "Bridge key / ブリッジキー",
         bridge.hasToken

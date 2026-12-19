@@ -6,8 +6,17 @@ The bridge lets Muse observe the primary display and ask Opensky to point at
 a control. With the separate "Allow Muse to click and type" switch on (off by
 default), Muse can also click, double-click, right-click, scroll, type text
 and press keys or shortcuts through `desktop_act`, without approval for each
-action. It still cannot launch apps, run commands, read the clipboard, move
-files, or record.
+action. `desktop_open` launches one allowlisted Windows app by name only
+(edge, word, excel, vscode, whatsapp, teams) — never a path, command or
+arguments. Privileged tools (`desktop_shell`, `desktop_file`,
+`desktop_clipboard`, `desktop_record`, `desktop_open_path`) run arbitrary
+commands, file operations, clipboard access, screen recording and program
+launches. With the separate "Allow Muse privileged actions" switch on (off
+by default) they run without asking; with it off, each operation needs
+approval in a dialog on the PC showing what will run (never file or
+clipboard content), and denial or a 60-second timeout means it does not
+run. Revoking the bridge key turns both switches off. Password-field values
+can never be read.
 
 Tools:
 
@@ -15,6 +24,12 @@ Tools:
 - `desktop_observe`
 - `desktop_point`
 - `desktop_act`
+- `desktop_open`
+- `desktop_shell` (privileged)
+- `desktop_file` (privileged)
+- `desktop_clipboard` (privileged)
+- `desktop_record` (privileged)
+- `desktop_open_path` (privileged)
 - `desktop_stop`
 
 The bridge is off by default. In Opensky, open **Settings → More → Muse
@@ -65,8 +80,16 @@ build from reviewed source on the OMEN PC.
 Museは主画面を観察し、Openskyに対象コントロールを指し示させることができます。
 別途「Museのクリック・入力を許可」スイッチ（既定オフ）をオンにすると、
 `desktop_act` でクリック、ダブルクリック、右クリック、スクロール、文字入力、
-キー／ショートカット入力も、操作ごとの承認なしで実行できます。アプリ起動、
-コマンド実行、クリップボード読み取り、ファイル操作、録画はできません。
+キー／ショートカット入力も、操作ごとの承認なしで実行できます。`desktop_open`
+は許可リスト内のWindowsアプリ（edge、word、excel、vscode、whatsapp、teams）を
+名前だけで直接起動します。パス・コマンド・引数は受け付けません。特権ツール
+（`desktop_shell`、`desktop_file`、`desktop_clipboard`、`desktop_record`、
+`desktop_open_path`）は任意コマンド実行、ファイル操作、クリップボード読み書き、
+画面録画、任意プログラム起動を行います。別途「Museの特権操作を許可」スイッチ
+（既定オフ）がオンの間は承認なしで実行し、オフのときは操作ごとにPC上の
+ダイアログで承認が必要です（実行内容を表示し、ファイル／クリップボード内容は
+表示しません）。拒否または60秒タイムアウト時は実行しません。ブリッジキーを
+失効すると両スイッチともオフになります。パスワード欄の値は取得できません。
 
 ツール:
 
@@ -74,6 +97,12 @@ Museは主画面を観察し、Openskyに対象コントロールを指し示さ
 - `desktop_observe`
 - `desktop_point`
 - `desktop_act`
+- `desktop_open`
+- `desktop_shell` (privileged)
+- `desktop_file` (privileged)
+- `desktop_clipboard` (privileged)
+- `desktop_record` (privileged)
+- `desktop_open_path` (privileged)
 - `desktop_stop`
 
 ブリッジは既定で無効です。Openskyの **Settings → More → Muse bridge /

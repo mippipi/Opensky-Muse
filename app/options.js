@@ -12,6 +12,7 @@ const options = {
   shareControls: flag,
   mcpBridgeEnabled: flag,
   mcpBridgeActionsEnabled: flag,
+  mcpBridgePrivilegedEnabled: flag,
   automaticUpdates: flag,
   reviewMode: (value) => ["matters", "all", "never"].includes(value),
   speed: (value) => ["", "priority", "ultrafast"].includes(value),

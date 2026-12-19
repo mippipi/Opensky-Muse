@@ -20,6 +20,7 @@ async function setup(t, options = {}) {
     now: () => now,
     observationTtlMs: options.ttl ?? 30_000,
     actionsEnabled: () => options.actions === true,
+    privilegedEnabled: () => options.privileged === true,
     screenLocked: () => options.locked === true,
     handlers: {
       async status() {
@@ -56,6 +57,35 @@ async function setup(t, options = {}) {
       },
       async act(step) {
         calls.push(["act", step]);
+      },
+      async open(app) {
+        calls.push(["open", app]);
+      },
+      async approvePrivileged(summary) {
+        calls.push(["approve", summary]);
+        return options.approve === true;
+      },
+      async shell(command, timeout) {
+        calls.push(["shell", command, timeout]);
+        return { exit_code: 0, stdout: "ok", stderr: "" };
+      },
+      async file(args) {
+        calls.push(["file", args]);
+        return { op: args.op, path: args.path };
+      },
+      async clipboard(args) {
+        calls.push(["clipboard", args]);
+        return args.op === "read"
+          ? { op: "read", text: "secret-text" }
+          : { op: "write", written: true };
+      },
+      async record(seconds) {
+        calls.push(["record", seconds]);
+        return { recorded: true, seconds, path: "C:\\Videos\\x.webm" };
+      },
+      async openPath(path, args) {
+        calls.push(["openPath", path, args]);
+        return { opened: true, path };
       },
       async stop() {
         calls.push(["stop"]);
@@ -107,6 +137,12 @@ test("tool list is exactly the bridge set", async (t) => {
       "desktop_observe",
       "desktop_point",
       "desktop_act",
+      "desktop_open",
+      "desktop_shell",
+      "desktop_file",
+      "desktop_clipboard",
+      "desktop_record",
+      "desktop_open_path",
       "desktop_stop",
     ],
   );
@@ -411,4 +447,111 @@ test("stale observations, bad arguments and a locked screen are refused", async 
   });
   assert.equal(refused.body.result.isError, true);
   assert.match(refused.body.result.content[0].text, /locked/);
+});
+
+test("desktop_open launches only allowlisted apps when actions are on", async (t) => {
+  const { rpc, calls } = await setup(t, { actions: true });
+  const ok = await rpc("tools/call", {
+    name: "desktop_open",
+    arguments: { app: "excel" },
+  });
+  assert.equal(ok.body.result.isError, false);
+  assert.equal(ok.body.result.structuredContent.opened, true);
+  assert.equal(ok.body.result.structuredContent.app, "excel");
+  assert.deepEqual(calls.at(-1), ["open", "excel"]);
+  for (const args of [
+    { app: "C:\\Windows\\System32\\cmd.exe" },
+    { app: "excel", args: ["/x"] },
+    { app: "notepad" },
+    {},
+  ]) {
+    const bad = await rpc("tools/call", {
+      name: "desktop_open",
+      arguments: args,
+    });
+    assert.equal(bad.body.result.isError, true, JSON.stringify(args));
+  }
+  assert.equal(calls.filter(([name]) => name === "open").length, 1);
+  const status = await rpc("tools/call", {
+    name: "desktop_status",
+    arguments: {},
+  });
+  assert.equal(status.body.result.structuredContent.last_action.action, "open");
+  assert.equal(status.body.result.structuredContent.last_action.app, "excel");
+});
+
+test("desktop_open is refused while the switch is off or screen locked", async (t) => {
+  for (const options of [{}, { actions: true, locked: true }]) {
+    const { rpc, calls } = await setup(t, options);
+    const res = await rpc("tools/call", {
+      name: "desktop_open",
+      arguments: { app: "excel" },
+    });
+    assert.equal(res.body.result.isError, true);
+    assert.equal(
+      calls.some(([name]) => name === "open"),
+      false,
+    );
+  }
+});
+
+test("privileged tools ask on the PC when the switch is off", async (t) => {
+  const denied = await setup(t, { approve: false });
+  const res = await denied.rpc("tools/call", {
+    name: "desktop_shell",
+    arguments: { command: "echo hi" },
+  });
+  assert.equal(res.body.result.isError, true);
+  assert.match(denied.calls.at(-1)[1], /echo hi/);
+  assert.equal(
+    denied.calls.some(([n]) => n === "shell"),
+    false,
+  );
+
+  const approved = await setup(t, { approve: true });
+  const ok = await approved.rpc("tools/call", {
+    name: "desktop_shell",
+    arguments: { command: "echo hi", timeout_seconds: 5 },
+  });
+  assert.equal(ok.body.result.isError, false);
+  assert.deepEqual(approved.calls.at(-1), ["shell", "echo hi", 5]);
+});
+
+test("privileged tools run without asking when the switch is on", async (t) => {
+  const { rpc, calls } = await setup(t, { privileged: true });
+  for (const [name, args] of [
+    ["desktop_file", { op: "write", path: "C:\\tmp\\a.txt", content: "hello" }],
+    ["desktop_clipboard", { op: "read" }],
+    ["desktop_record", { seconds: 3 }],
+    ["desktop_open_path", { path: "C:\\Tools\\x.exe", args: ["-q"] }],
+  ]) {
+    const res = await rpc("tools/call", { name, arguments: args });
+    assert.equal(res.body.result.isError, false, name);
+  }
+  assert.equal(
+    calls.some(([n]) => n === "approve"),
+    false,
+  );
+  const status = await rpc("tools/call", {
+    name: "desktop_status",
+    arguments: {},
+  });
+  assert.equal(status.body.result.structuredContent.privileged_enabled, true);
+  // Audit log keeps paths/commands, never file or clipboard content.
+  const log = JSON.stringify(status.body.result.structuredContent.last_action);
+  assert.equal(log.includes("hello"), false);
+  assert.equal(log.includes("secret-text"), false);
+});
+
+test("privileged tools are refused while the screen is locked", async (t) => {
+  const { rpc, calls } = await setup(t, { privileged: true, locked: true });
+  const res = await rpc("tools/call", {
+    name: "desktop_shell",
+    arguments: { command: "echo hi" },
+  });
+  assert.equal(res.body.result.isError, true);
+  assert.equal(
+    calls.some(([n]) => n === "shell"),
+    false,
+  );
 });

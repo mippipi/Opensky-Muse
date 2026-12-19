@@ -2,11 +2,14 @@
 //
 // Click, scroll, typing and key actions run only when the person turned on
 // "Allow Muse to click and type" in Opensky settings (off by default); there
-// is no per-action approval once that consent is given. There is still no
-// app-launch, shell, file, clipboard or recording operation. It binds to
+// is no per-action approval once that consent is given. The only app-launch
+// path is desktop_open with a fixed allowlist name (no paths, commands or
+// arguments); there is no shell, file, clipboard or recording operation. It
+// binds to
 // loopback; Tailscale Serve provides the HTTPS edge.
 const http = require("node:http");
 const crypto = require("node:crypto");
+const { windowsApps } = require("./windows-apps");
 
 const DEFAULT_PORT = 8765;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -105,6 +108,110 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
   {
+    name: "desktop_open",
+    title: "Open an allowlisted app",
+    description:
+      "Launch one allowlisted Windows app directly by name (edge, word, excel, vscode, whatsapp, teams), with no clicking. Paths, commands and arguments are never accepted. Runs without per-action approval only when the person enabled Muse actions in Opensky settings; otherwise it is refused.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        app: { type: "string", enum: [...windowsApps] },
+      },
+      required: ["app"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+
+  {
+    name: "desktop_shell",
+    title: "Run a shell command (privileged)",
+    description:
+      "Privileged: run an arbitrary shell command and return exit code and output. Runs without asking only while the person enabled Muse privileged actions in Opensky settings; otherwise each operation needs approval on the PC. Password-field values can never be read.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", maxLength: 4000 },
+        timeout_seconds: { type: "integer", minimum: 1, maximum: 120 },
+      },
+      required: ["command"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "desktop_file",
+    title: "File operation (privileged)",
+    description:
+      "Privileged: read, write, list, delete or move a file or folder at an arbitrary path. Runs without asking only while the person enabled Muse privileged actions in Opensky settings; otherwise each operation needs approval on the PC.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        op: {
+          type: "string",
+          enum: ["read", "write", "list", "delete", "move"],
+        },
+        path: { type: "string", maxLength: 1024 },
+        destination: { type: "string", maxLength: 1024 },
+        content: { type: "string", maxLength: 100000 },
+      },
+      required: ["op", "path"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "desktop_clipboard",
+    title: "Clipboard read/write (privileged)",
+    description:
+      "Privileged: read or write clipboard text. Runs without asking only while the person enabled Muse privileged actions in Opensky settings; otherwise each operation needs approval on the PC. Clipboard content is never audit-logged.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["read", "write"] },
+        text: { type: "string", maxLength: 100000 },
+      },
+      required: ["op"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "desktop_record",
+    title: "Record the screen (privileged)",
+    description:
+      "Privileged: record the primary display for the given seconds and save the video on the PC, returning its path. Runs without asking only while the person enabled Muse privileged actions in Opensky settings; otherwise each operation needs approval on the PC.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        seconds: { type: "integer", minimum: 1, maximum: 60 },
+      },
+      required: ["seconds"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "desktop_open_path",
+    title: "Open an arbitrary program (privileged)",
+    description:
+      "Privileged: launch an arbitrary program path with optional arguments. Runs without asking only while the person enabled Muse privileged actions in Opensky settings; otherwise each operation needs approval on the PC. For allowlisted apps prefer desktop_open.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", maxLength: 1024 },
+        args: {
+          type: "array",
+          items: { type: "string", maxLength: 1024 },
+          maxItems: 32,
+        },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
     name: "desktop_stop",
     title: "Stop desktop observation",
     description: "Clear bridge observations and hide the bridge pointer.",
@@ -177,6 +284,7 @@ class McpBridge {
     now = () => Date.now(),
     observationTtlMs = OBSERVATION_TTL_MS,
     actionsEnabled = () => false,
+    privilegedEnabled = () => false,
     screenLocked = () => false,
   }) {
     if (!handlers || typeof getTokenRecord !== "function")
@@ -201,6 +309,7 @@ class McpBridge {
     this.authFailures = new Map();
     this.lastToolAt = null;
     this.actionsEnabled = actionsEnabled;
+    this.privilegedEnabled = privilegedEnabled;
     this.screenLocked = screenLocked;
     // Minimal audit trail: what ran and where, never typed text itself.
     this.actionLog = [];
@@ -350,6 +459,7 @@ class McpBridge {
           observation_count: this.observations.size,
           last_tool_at: this.lastToolAt,
           actions_enabled: this.actionsEnabled() === true,
+          privileged_enabled: this.privilegedEnabled() === true,
           read_only: this.actionsEnabled() !== true,
           last_action: this.actionLog.at(-1) || null,
           tools: [...TOOL_NAMES],
@@ -577,6 +687,167 @@ class McpBridge {
       this.actionLog.push(entry);
       if (this.actionLog.length > 50) this.actionLog.shift();
       return { structured: { acted: true, ...entry } };
+    }
+
+    if (name === "desktop_open") {
+      rejectUnknown(args, ["app"]);
+      if (this.actionsEnabled() !== true)
+        throw new ToolError(
+          'Muse actions are off. Turn on "Allow Muse to click and type" in Opensky Settings > More > Muse bridge first.',
+        );
+      if (this.screenLocked() === true)
+        throw new ToolError("The screen is locked; actions are refused.");
+      if (!windowsApps.includes(args.app))
+        throw new ToolError("app must be one of: " + windowsApps.join(", "));
+      await this.handlers.open(args.app);
+      const entry = {
+        action: "open",
+        app: args.app,
+        at: new Date(this.now()).toISOString(),
+      };
+      this.actionLog.push(entry);
+      if (this.actionLog.length > 50) this.actionLog.shift();
+      return { structured: { opened: true, ...entry } };
+    }
+
+    if (
+      [
+        "desktop_shell",
+        "desktop_file",
+        "desktop_clipboard",
+        "desktop_record",
+        "desktop_open_path",
+      ].includes(name)
+    ) {
+      if (this.screenLocked() === true)
+        throw new ToolError("The screen is locked; actions are refused.");
+      // Privileged switch on: run without asking. Off (default): ask on the
+      // PC for each operation; denial or timeout means it does not run.
+      // The summary shows what will run, never file/clipboard content.
+      if (this.privilegedEnabled() !== true) {
+        const summary =
+          name === "desktop_shell"
+            ? "Run command / コマンド実行:\n" + String(args.command ?? "")
+            : name === "desktop_file"
+              ? `File ${args.op} / ファイル操作 ${args.op}:\n${args.path ?? ""}` +
+                (args.destination ? "\n-> " + args.destination : "") +
+                (args.content !== undefined
+                  ? `\n(${String(args.content).length} characters / 文字)`
+                  : "")
+              : name === "desktop_clipboard"
+                ? `Clipboard ${args.op} / クリップボード${args.op === "read" ? "読み取り" : "書き込み"}` +
+                  (args.text !== undefined
+                    ? ` (${String(args.text).length} characters / 文字)`
+                    : "")
+                : name === "desktop_record"
+                  ? `Record screen ${args.seconds}s / 画面録画 ${args.seconds}秒`
+                  : "Open program / プログラム起動:\n" +
+                    String(args.path ?? "") +
+                    (args.args?.length ? " " + args.args.join(" ") : "");
+        const approved =
+          typeof this.handlers.approvePrivileged === "function" &&
+          (await this.handlers.approvePrivileged(summary));
+        if (!approved)
+          throw new ToolError(
+            "Privileged action was not approved on the PC; it did not run.",
+          );
+      }
+      const audit = (entry) => {
+        this.actionLog.push(entry);
+        if (this.actionLog.length > 50) this.actionLog.shift();
+      };
+      const at = () => new Date(this.now()).toISOString();
+      if (name === "desktop_shell") {
+        rejectUnknown(args, ["command", "timeout_seconds"]);
+        if (
+          typeof args.command !== "string" ||
+          !args.command ||
+          args.command.length > 4000
+        )
+          throw new ToolError(
+            "command must be a string of 1 to 4000 characters",
+          );
+        if (
+          args.timeout_seconds !== undefined &&
+          (!Number.isInteger(args.timeout_seconds) ||
+            args.timeout_seconds < 1 ||
+            args.timeout_seconds > 120)
+        )
+          throw new ToolError(
+            "timeout_seconds must be an integer from 1 to 120",
+          );
+        const result = await this.handlers.shell(
+          args.command,
+          args.timeout_seconds ?? 30,
+        );
+        audit({ action: "shell", command: args.command, at: at() });
+        return { structured: { ...result } };
+      }
+      if (name === "desktop_file") {
+        rejectUnknown(args, ["op", "path", "destination", "content"]);
+        if (!["read", "write", "list", "delete", "move"].includes(args.op))
+          throw new ToolError("op must be read, write, list, delete or move");
+        if (typeof args.path !== "string" || !args.path)
+          throw new ToolError("path is required");
+        if (args.op === "move" && !args.destination)
+          throw new ToolError("destination is required for move");
+        if (
+          args.content !== undefined &&
+          (typeof args.content !== "string" || args.content.length > 100000)
+        )
+          throw new ToolError(
+            "content must be a string up to 100000 characters",
+          );
+        const result = await this.handlers.file(args);
+        // Audit the operation and paths, never file content.
+        audit({
+          action: "file",
+          op: args.op,
+          path: args.path,
+          ...(args.destination ? { destination: args.destination } : {}),
+          at: at(),
+        });
+        return { structured: { ...result } };
+      }
+      if (name === "desktop_clipboard") {
+        rejectUnknown(args, ["op", "text"]);
+        if (!["read", "write"].includes(args.op))
+          throw new ToolError("op must be read or write");
+        if (
+          args.op === "write" &&
+          (typeof args.text !== "string" || args.text.length > 100000)
+        )
+          throw new ToolError("text is required for write");
+        const result = await this.handlers.clipboard(args);
+        // Audit the operation only, never clipboard content.
+        audit({ action: "clipboard", op: args.op, at: at() });
+        return { structured: { ...result } };
+      }
+      if (name === "desktop_record") {
+        rejectUnknown(args, ["seconds"]);
+        if (
+          !Number.isInteger(args.seconds) ||
+          args.seconds < 1 ||
+          args.seconds > 60
+        )
+          throw new ToolError("seconds must be an integer from 1 to 60");
+        const result = await this.handlers.record(args.seconds);
+        audit({ action: "record", seconds: args.seconds, at: at() });
+        return { structured: { ...result } };
+      }
+      rejectUnknown(args, ["path", "args"]);
+      if (typeof args.path !== "string" || !args.path)
+        throw new ToolError("path is required");
+      if (
+        args.args !== undefined &&
+        (!Array.isArray(args.args) ||
+          args.args.length > 32 ||
+          args.args.some((arg) => typeof arg !== "string"))
+      )
+        throw new ToolError("args must be an array of up to 32 strings");
+      const result = await this.handlers.openPath(args.path, args.args ?? []);
+      audit({ action: "open_path", path: args.path, at: at() });
+      return { structured: { ...result } };
     }
 
     rejectUnknown(args, []);

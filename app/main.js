@@ -10,6 +10,7 @@ const {
   safeStorage,
   clipboard,
   ClipboardItem,
+  dialog,
   nativeImage,
   shell,
   powerMonitor,
@@ -40,6 +41,7 @@ const {
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
+const { runShell, fileOp, openPath } = require("./bridge-privileged");
 const Live = require("./realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
@@ -455,8 +457,9 @@ async function navigate(command) {
 // Muse bridge: observation and pointing, plus Phase 2 actions. Actions run
 // through the same execute() path as built-in commands (localOnly, so no
 // per-action approval) and only while the person has turned on
-// mcpBridgeActionsEnabled in Settings (off by default). There is still no
-// path to open, shell, file, clipboard or recording code.
+// mcpBridgeActionsEnabled in Settings (off by default). desktop_open reuses
+// the fixed windows-apps allowlist; there is still no path to arbitrary
+// open, shell, file, clipboard or recording code.
 let mcpBridge = null;
 let screenLocked = false;
 // Bridge actions set the bar status through execute() but never go through
@@ -491,6 +494,7 @@ function createMcpBridge() {
     allowedHostSuffixes: [".ts.net"],
     getTokenRecord: () => config.mcpBridgeToken || null,
     actionsEnabled: () => config.mcpBridgeActionsEnabled === true,
+    privilegedEnabled: () => config.mcpBridgePrivilegedEnabled === true,
     screenLocked: () => screenLocked,
     handlers: {
       async status() {
@@ -574,6 +578,85 @@ function createMcpBridge() {
         try {
           clearOverlay();
           await act([step], true, true);
+        } finally {
+          clearBridgeUi();
+        }
+      },
+      async open(app) {
+        if (busy || voice || live)
+          throw new BridgeToolError(
+            "Opensky is busy. Stop the current session first.",
+          );
+        if (process.platform !== "win32" || !windowsApps.includes(app))
+          throw new BridgeToolError("Unsupported app");
+        try {
+          clearOverlay();
+          status(doing({ action: "open", text: app }));
+          await openWindowsApp(app);
+        } finally {
+          clearBridgeUi();
+        }
+      },
+      async approvePrivileged(summary) {
+        const choice = dialog.showMessageBox({
+          type: "warning",
+          title: "Muse privileged action / Museの特権操作",
+          message:
+            "Muse wants to run a privileged action. Approve? / Museが特権操作を実行しようとしています。承認しますか？",
+          detail: summary,
+          buttons: ["Approve / 承認", "Deny / 拒否"],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        });
+        const timeout = delay(60_000).then(() => null);
+        const result = await Promise.race([choice, timeout]);
+        return result?.response === 0;
+      },
+      async shell(command, timeoutSeconds) {
+        try {
+          status(tr("Working"));
+          return await runShell(command, timeoutSeconds);
+        } finally {
+          clearBridgeUi();
+        }
+      },
+      async file(args) {
+        try {
+          status(tr("Working"));
+          return await fileOp(args);
+        } finally {
+          clearBridgeUi();
+        }
+      },
+      async clipboard({ op, text }) {
+        try {
+          if (op === "write") clipboard.writeText(text);
+          return op === "read"
+            ? { op, text: clipboard.readText() }
+            : { op, written: true };
+        } finally {
+          clearBridgeUi();
+        }
+      },
+      async record(seconds) {
+        try {
+          ui("record", seconds);
+          const data = await media("record", seconds);
+          const file = path.join(
+            app.getPath("videos"),
+            "Opensky-" + Date.now() + ".webm",
+          );
+          await fs.promises.writeFile(file, Buffer.from(data));
+          return { recorded: true, seconds, path: file };
+        } finally {
+          clearBridgeUi();
+        }
+      },
+      async openPath(target, args) {
+        try {
+          status(tr("Working"));
+          return await openPath(target, args);
         } finally {
           clearBridgeUi();
         }
@@ -764,6 +847,7 @@ function settings() {
     mcpBridge: {
       enabled: config.mcpBridgeEnabled === true,
       actionsEnabled: config.mcpBridgeActionsEnabled === true,
+      privilegedEnabled: config.mcpBridgePrivilegedEnabled === true,
       hasToken: Boolean(config.mcpBridgeToken?.hash),
       listening: Boolean(mcpBridge?.listening),
       port: MCP_BRIDGE_PORT,
@@ -844,6 +928,7 @@ handle("mcpBridge", async (action) => {
       ...config,
       mcpBridgeEnabled: false,
       mcpBridgeActionsEnabled: false,
+      mcpBridgePrivilegedEnabled: false,
     };
     delete next.mcpBridgeToken;
     write(next);
