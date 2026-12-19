@@ -473,13 +473,14 @@ test("fork updates come from the Muse fork repository, never upstream", () => {
   // Fork versioning: 1.0.x, so a newer fork release is offered and an
   // upstream 0.9.x release never replaces the bridge build.
   assert.match(pkg.version, /^1\.0\.\d+$/);
+  const nextVersion = pkg.version.replace(/\d+$/, (n) => String(Number(n) + 1));
   const next = findUpdate(
-    [release("1.0.4", "win-x64-Setup.exe", "latest.yml")],
+    [release(nextVersion, "win-x64-Setup.exe", "latest.yml")],
     pkg.version,
     "win32",
     "x64",
   );
-  assert.equal(next.version, "1.0.4");
+  assert.equal(next.version, nextVersion);
   assert.ok(next.automatic);
 });
 
