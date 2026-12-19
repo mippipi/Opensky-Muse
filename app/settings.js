@@ -198,6 +198,12 @@ const pages = {
           prefs.startAtLogin,
           attempt((on) => sky.invoke("startAtLogin", on).then(applyPrefs)),
         ),
+      toggles(
+        "Open the bar at launch / 起動時にバーを開く",
+        "Off: waits in the tray or taskbar until you ask / オフ: 呼ぶまでトレイ・タスクバーで待機",
+        prefs.openBarAtLaunch !== false,
+        attempt((on) => set("openBarAtLaunch", on)),
+      ),
       section("more", tr("More"), "", {
         value: tr("Version {version}", { version: prefs.version }),
       }),

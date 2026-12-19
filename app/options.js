@@ -14,6 +14,7 @@ const options = {
   mcpBridgeActionsEnabled: flag,
   mcpBridgePrivilegedEnabled: flag,
   automaticUpdates: flag,
+  openBarAtLaunch: flag,
   reviewMode: (value) => ["matters", "all", "never"].includes(value),
   speed: (value) => ["", "priority", "ultrafast"].includes(value),
   pointerMode: (value) => value === pointerMode(value),
@@ -32,4 +33,9 @@ function setOption(config, name, value) {
   if (name === "reviewMode") next.asksLess = true;
   return next;
 }
-module.exports = { setOption };
+// The bar opens on a manual launch unless this was turned off. A login
+// launch never opens it, whatever this says.
+function opensBarAtLaunch(config) {
+  return config?.openBarAtLaunch !== false;
+}
+module.exports = { setOption, opensBarAtLaunch };

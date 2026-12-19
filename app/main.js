@@ -75,7 +75,7 @@ const {
   askLess,
   listensOnOpen,
 } = require("./providers");
-const { setOption } = require("./options");
+const { setOption, opensBarAtLaunch } = require("./options");
 const { checkKey, inspectServer } = require("./connections");
 const { trouble, unanswered, unsure } = require("./trouble");
 const { serviceName, isLive } = require("./ai");
@@ -831,6 +831,7 @@ function settings() {
     version: displayVersion(app.getVersion()),
     packaged: app.isPackaged,
     automaticUpdates: config.automaticUpdates !== false,
+    openBarAtLaunch: opensBarAtLaunch(config),
     updatesItself: updates.installs(),
     updateProgress,
     provider: connection,
@@ -2732,7 +2733,7 @@ else
     // login start; a later Dock click still opens the bar.
     app.on("activate", (_, visible) => {
       if (setup?.active) return visible ? undefined : setup.returnToWindow();
-      if (!startedAtLogin || barReady) open();
+      if ((!startedAtLogin && opensBarAtLaunch(config)) || barReady) open();
     });
     app.on("second-instance", (_, argv, _cwd, data) => {
       if (argv.includes("--stop")) {
@@ -2757,6 +2758,8 @@ else
     screen.on("display-removed", displayChanged);
     if (waylandOnly) screen.on("display-added", displayChanged);
     // A login launch waits in the tray; the shortcut and tray menu still work.
+    // With "open the bar at launch" off, a manual launch and the restart
+    // after an update wait there too. Setup and --settings still open.
     bar.once("ready-to-show", () => {
       barReady = true;
       if (startedAtLogin) return;
@@ -2764,6 +2767,7 @@ else
         return setup.open(config.setupStep || "welcome");
       if (process.argv.includes("--settings") && !waylandOnly)
         return choose("settings");
+      if (!opensBarAtLaunch(config)) return;
       visibility.showOnReady(show, voice);
     });
     bar.on("closed", () => {

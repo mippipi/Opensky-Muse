@@ -770,6 +770,7 @@ Settings open inside the bar, one page at a time. There’s no Save button, exce
 | **Shortcut** | The keys that open Opensky | Ctrl + Space |
 | **Show Opensky in** | Menu bar or tray, Dock or taskbar, or both | Both |
 | **Open at login** | Whether it starts with your computer | Off |
+| **Open the bar at launch / 起動時にバーを開く** | Whether the bar appears when Opensky starts, including the restart after an update. Off waits in the tray or taskbar; a login start always waits | On |
 | **More → What you can say** | Nothing. It’s a list to try | |
 | **More → Instructions** | Up to 3,000 characters that go with every request | Empty |
 | **More → Slower mouse** | Moves slowly, so you can follow along | Off |
