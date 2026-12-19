@@ -45,11 +45,24 @@ else
       // Ship the Vulkan loader beside the server. Without it, a PC with
       // no Vulkan driver could not start the server at all, even to fall
       // back to the processor.
-      const sdk = process.env.VULKAN_SDK;
-      const loader = sdk && path.join(sdk, "Bin", "vulkan-1.dll");
-      if (!loader || !fs.existsSync(loader))
+      // The SDK does not put the loader DLL in Bin; Electron ships the
+      // same standard loader, so take that copy.
+      const candidates = [
+        process.env.VULKAN_SDK &&
+          path.join(process.env.VULKAN_SDK, "Bin", "vulkan-1.dll"),
+        path.join(
+          __dirname,
+          "..",
+          "node_modules",
+          "electron",
+          "dist",
+          "vulkan-1.dll",
+        ),
+      ];
+      const loader = candidates.find((file) => file && fs.existsSync(file));
+      if (!loader)
         throw Error(
-          "VULKAN_SDK must point at the Vulkan SDK so vulkan-1.dll can ship with the model server.",
+          "vulkan-1.dll not found in the Vulkan SDK or Electron, so it cannot ship with the model server.",
         );
       fs.copyFileSync(loader, path.join(folder("llama"), "vulkan-1.dll"));
     }
