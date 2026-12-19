@@ -125,10 +125,43 @@ function pointTarget(text, language = "auto", limit = 96) {
       .exec(command)?.[1]
       ?.trim();
   if (ja && !/[、。！？、；,.!?;\p{Cc}\p{Cf}]/u.test(ja)) {
-    const translated = ja
-      .replace(/^(?:＝|=|イコール)(?:ボタン)?$/, "equals button")
-      .replace(/ボタン$/, " button")
-      .trim();
+    const fixed = {
+      保存: "save",
+      閉じる: "close",
+      戻る: "back",
+      進む: "forward",
+      検索: "search",
+      設定: "settings",
+      メニュー: "menu",
+      送信: "send",
+      キャンセル: "cancel",
+      次へ: "next",
+      前へ: "previous",
+      ホーム: "home",
+      削除: "delete",
+      追加: "add",
+      編集: "edit",
+      ダウンロード: "download",
+      アップロード: "upload",
+      印刷: "print",
+      コピー: "copy",
+      貼り付け: "paste",
+      元に戻す: "undo",
+      やり直す: "redo",
+      更新: "refresh",
+      全画面: "fullscreen",
+      再生: "play",
+      一時停止: "pause",
+      停止: "stop",
+    };
+    const bare = ja.replace(/ボタン$/, "");
+    const translated = (
+      /^(?:＝|=|イコール)$/.test(bare)
+        ? "equals button"
+        : fixed[bare]
+          ? fixed[bare] + (ja.endsWith("ボタン") ? " button" : "")
+          : ja.replace(/ボタン$/, " button")
+    ).trim();
     if (translated.length <= limit) return { label: translated };
   }
   if (!["auto", "zh", "zh-Hans", "zh-Hant"].includes(language)) return;

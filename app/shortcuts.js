@@ -29,6 +29,23 @@ const keys = {
   "italicize selected text": "primary+i",
   "underline the selection": "primary+u",
   "underline selected text": "primary+u",
+  copy: "primary+c",
+  paste: "primary+v",
+  cut: "primary+x",
+  undo: "primary+z",
+  redo: "primary+y",
+  save: "primary+s",
+  "save as": "primary+shift+s",
+  "new document": "primary+n",
+  "new file": "primary+n",
+  "close tab": "primary+w",
+  "close the tab": "primary+w",
+  find: "primary+f",
+  replace: "primary+h",
+  print: "primary+p",
+  reload: "primary+r",
+  "refresh the page": "primary+r",
+  "reload the page": "primary+r",
 };
 const navigation = {
   "go back": ["primary+[", "alt+left"],
@@ -42,6 +59,13 @@ const navigation = {
   "select to the end of the line": ["primary+shift+right", "shift+end"],
   "select previous word": ["alt+shift+left", "ctrl+shift+left"],
   "select next word": ["alt+shift+right", "ctrl+shift+right"],
+  "close window": ["primary+w", "alt+f4"],
+  "close the window": ["primary+w", "alt+f4"],
+  "maximize the window": ["primary+ctrl+f", "meta+up"],
+  "minimize the window": ["primary+m", "meta+down"],
+  "show the desktop": ["f11", "meta+d"],
+  "snap left": ["primary+ctrl+left", "meta+left"],
+  "snap right": ["primary+ctrl+right", "meta+right"],
 };
 const press = (text) => ({ action: "press", text });
 function shortcut(text, platform) {

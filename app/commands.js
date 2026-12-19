@@ -31,6 +31,8 @@ const aliases = {
   "microsoft word": "word",
   "microsoft excel": "excel",
   "microsoft teams": "teams",
+  "microsoft powerpoint": "powerpoint",
+  "microsoft outlook": "outlook",
   "visual studio code": "vscode",
   "vs code": "vscode",
   finder: "files",
@@ -51,7 +53,7 @@ function appName(text) {
 }
 // Every desktop driver accepts these chords.
 const chordPattern =
-  "(?:(?:primary|ctrl|alt|shift|meta)\\s*\\+\\s*){0,4}(?:[a-z0-9,./=[\\]-]|space|enter|tab|escape|backspace|delete|home|end|left|right|up|down|pageup|pagedown)";
+  "(?:(?:primary|ctrl|alt|shift|meta)\\s*\\+\\s*){0,4}(?:[a-z0-9,./=[\\]-]|f[1-9]|f1[0-2]|space|enter|tab|escape|backspace|delete|home|end|left|right|up|down|pageup|pagedown)";
 const chordOnly = new RegExp("^" + chordPattern + "$", "i");
 // Models and people spell the same keys many ways. Map every alias onto a
 // canonical chord the drivers and chordPattern already accept.
@@ -163,6 +165,10 @@ const japaneseApps = {
   チームズ: "teams",
   teams: "teams",
   ワッツアップ: "whatsapp",
+  パワーポイント: "powerpoint",
+  powerpoint: "powerpoint",
+  アウトルック: "outlook",
+  outlook: "outlook",
   whatsapp: "whatsapp",
   電卓: "calculator",
   メモ帳: "notepad",
@@ -215,6 +221,52 @@ const japaneseKeys = {
   ページアップ: "pageup",
   ページダウン: "pagedown",
 };
+const japanesePhrases = {
+  コピーして: "primary+c",
+  コピー: "primary+c",
+  貼り付けて: "primary+v",
+  ペーストして: "primary+v",
+  切り取って: "primary+x",
+  カットして: "primary+x",
+  すべて選択して: "primary+a",
+  全て選択して: "primary+a",
+  全選択して: "primary+a",
+  元に戻して: "primary+z",
+  やり直して: "primary+y",
+  保存して: "primary+s",
+  名前を付けて保存して: "primary+shift+s",
+  新規作成して: "primary+n",
+  新しいタブを開いて: "primary+t",
+  タブを閉じて: "primary+w",
+  次のタブ: "ctrl+tab",
+  前のタブ: "ctrl+shift+tab",
+  検索して: "primary+f",
+  置換して: "primary+h",
+  印刷して: "primary+p",
+  太字にして: "primary+b",
+  斜体にして: "primary+i",
+  下線を引いて: "primary+u",
+  アドレスバー: "primary+l",
+  拡大して: "primary+=",
+  ズームインして: "primary+=",
+  縮小して: "primary+-",
+  ズームアウトして: "primary+-",
+  更新して: "primary+r",
+  再読み込みして: "primary+r",
+  戻って: "alt+left",
+  進んで: "alt+right",
+  一番上へ: "ctrl+home",
+  一番下へ: "ctrl+end",
+};
+const japaneseWindowsPhrases = {
+  ウィンドウを閉じて: "alt+f4",
+  最大化して: "meta+up",
+  最小化して: "meta+down",
+  左半分に寄せて: "meta+left",
+  右半分に寄せて: "meta+right",
+  デスクトップを表示して: "meta+d",
+  アプリを切り替えて: "alt+tab",
+};
 function japanese(input, language, platform) {
   if (![undefined, "auto", "ja"].includes(language)) return;
   const text = correctJapanese(input.trim()).replace(/[。！.!]+$/, "");
@@ -251,6 +303,14 @@ function japanese(input, language, platform) {
     /^「([\s\S]+)」と入力して$/.exec(text) ||
     /^([\s\S]+)と入力して$/.exec(text);
   if (typed && typed[1].trim()) return { action: "type", text: typed[1] };
+  // Fixed editing/window phrases, exact match only. "primary" is Ctrl on
+  // Windows and Command on a Mac, as in the English shortcuts.
+  const phrase = japanesePhrases[text];
+  if (phrase) return { action: "press", text: phrase };
+  if (platform === "win32") {
+    const win = japaneseWindowsPhrases[text];
+    if (win) return { action: "press", text: win };
+  }
   const record = /^(\d+)秒(?:間)?録画して$/.exec(text);
   if (record) return { action: "record", seconds: +record[1] };
 }
@@ -314,7 +374,7 @@ function navigation(step) {
     step?.action === "scroll" ||
     step?.action === "open" ||
     (step?.action === "press" &&
-      /^(?:primary\+[0-9tfl=-]|ctrl\+(?:shift\+)?tab|pageup|pagedown|left|right|up|down)$/.test(
+      /^(?:primary\+(?:[0-9tfl=-]|shift\+[st]|[cvxazynwhprbius])|ctrl\+(?:shift\+)?tab|alt\+(?:left|right|tab|f4)|meta\+(?:up|down|left|right|d)|pageup|pagedown|left|right|up|down)$/.test(
         step.text,
       ))
   );

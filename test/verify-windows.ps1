@@ -36,6 +36,7 @@ try {
   foreach ($name in 'Opensky.exe', 'dxcompiler.dll', 'ffmpeg.dll', 'Opensky_wer.dll',
                      'vk_swiftshader.dll', 'vulkan-1.dll', $speech,
                      'resources\whisper\whisper-server-compat.exe',
+                     'resources\whisper\vulkan-1.dll',
                      'resources\llama\llama-server.exe',
                      'resources\llama\vulkan-1.dll', $native) {
     Set-Content -LiteralPath (Join-Path $fixture $name) -Value 'Valid'

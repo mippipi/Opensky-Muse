@@ -15,7 +15,14 @@ function programs(platform) {
     ? ["whisper-server.exe", "whisper-server-compat.exe"]
     : ["whisper-server"];
 }
-const files = (platform) => [...programs(platform), model, "LICENSE"];
+const files = (platform) => [
+  ...programs(platform),
+  // The Windows build uses Vulkan; its loader ships beside the server so
+  // a PC with no Vulkan driver can still start it on the processor.
+  ...(platform === "win32" ? ["vulkan-1.dll"] : []),
+  model,
+  "LICENSE",
+];
 const illegalInstruction = 0xc000001d;
 
 function freePort() {
@@ -63,6 +70,7 @@ class PackagedServer {
         return await this.open(this.programs[0]);
       } catch (error) {
         failure = error;
+        this.retry?.(error);
         // It already had a full minute. Don't keep someone waiting for three.
         if (error.name === "TimeoutError") break;
         // This PC can't run the faster build. Stay on the compatible one.
@@ -148,6 +156,16 @@ class PackagedServer {
 }
 
 class WhisperServer extends PackagedServer {
+  constructor(dir, options = {}) {
+    super(dir, options);
+    // Windows builds use Vulkan for the graphics card. If starting or
+    // warming up fails, the next attempt runs on the processor instead
+    // (see retry), so a PC with no usable card still gets voice.
+    this.gpu = this.platform === "win32";
+  }
+  retry() {
+    this.gpu = false;
+  }
   available() {
     return files(this.platform).every((name) =>
       existsSync(join(this.dir, name)),
@@ -159,6 +177,7 @@ class WhisperServer extends PackagedServer {
     return [
       ["--host", "127.0.0.1", "--port", String(port)],
       ["--request-path", path, "--model", model],
+      this.gpu ? [] : ["--no-gpu"],
     ].flat();
   }
   async warm(url, options) {

@@ -63,6 +63,7 @@ const symbols = {
   "[": "bracketleft",
   "]": "bracketright",
 };
+for (let i = 1; i <= 12; i++) symbols["f" + i] = "F" + i;
 const modifiers = {
   ctrl: "ctrl",
   primary: "ctrl",

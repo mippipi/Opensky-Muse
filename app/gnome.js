@@ -26,6 +26,7 @@ const symbols = {
   alt: 0xffe9,
   meta: 0xffeb,
 };
+for (let i = 1; i <= 12; i++) symbols["f" + i] = 0xffbe + i - 1;
 
 function isGnomeWayland(env) {
   return Boolean(

@@ -237,3 +237,23 @@ test("voice problems never ask people to start a server", () => {
       assert.notEqual(translate(locale, text), text, locale);
   }
 });
+
+test("a graphics failure retries speech on the processor", async () => {
+  const { server, launched } = fixture({
+    launched: (child) => {
+      if (!child.args.includes("--no-gpu"))
+        setImmediate(() => child.emit("exit", 1));
+    },
+    request: async (url) => {
+      if (!launched.at(-1).args.includes("--no-gpu"))
+        throw Error("fetch failed");
+      return healthy(url);
+    },
+  });
+  await server.start();
+  assert.equal(launched.length, 2);
+  assert(!launched[0].args.includes("--no-gpu"));
+  assert(launched[1].args.includes("--no-gpu"));
+  assert(files("win32").includes("vulkan-1.dll"));
+  assert(!files("darwin").includes("vulkan-1.dll"));
+});

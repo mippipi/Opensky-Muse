@@ -1,6 +1,7 @@
 // Build the speech server and fetch its model for the installer. Everything is
 // pinned: Git verifies the source commit and the model must match its SHA-256.
 const fs = require("node:fs");
+const path = require("node:path");
 const { join } = require("node:path");
 const { model, modelDigest } = require("../app/whisper");
 const { compile, folder, digest, os, platform } = require("./native-build");
@@ -19,7 +20,10 @@ const weights = {
 const builds =
   platform === "win32"
     ? {
-        "whisper-server.exe": ["-DGGML_AVX2=ON"],
+        // Vulkan lets speech recognition use the graphics card, like the
+        // model server. The loader ships beside it (see below), and
+        // Opensky retries with --no-gpu if the card cannot be used.
+        "whisper-server.exe": ["-DGGML_AVX2=ON", "-DGGML_VULKAN=ON"],
         // Some Celeron and Pentium PCs have no AVX. Opensky switches to this
         // copy if the first one stops on an unsupported instruction.
         "whisper-server-compat.exe": [
@@ -28,6 +32,7 @@ const builds =
           "-DGGML_BMI2=OFF",
           "-DGGML_FMA=OFF",
           "-DGGML_F16C=OFF",
+          "-DGGML_VULKAN=ON",
         ],
       }
     : { "whisper-server": [] };
@@ -60,6 +65,29 @@ async function main() {
     builds,
     output,
   });
+  if (platform === "win32") {
+    // Ship the Vulkan loader beside the server, as scripts/llama.js does.
+    // Without it, a PC with no Vulkan driver could not start the server
+    // at all, even to fall back to the processor with --no-gpu.
+    const candidates = [
+      process.env.VULKAN_SDK &&
+        path.join(process.env.VULKAN_SDK, "Bin", "vulkan-1.dll"),
+      path.join(
+        __dirname,
+        "..",
+        "node_modules",
+        "electron",
+        "dist",
+        "vulkan-1.dll",
+      ),
+    ];
+    const loader = candidates.find((file) => file && fs.existsSync(file));
+    if (!loader)
+      throw Error(
+        "vulkan-1.dll not found in the Vulkan SDK or Electron, so it cannot ship with the speech server.",
+      );
+    fs.copyFileSync(loader, path.join(output, "vulkan-1.dll"));
+  }
 }
 main().catch((e) => {
   console.error(e.message);

@@ -57,7 +57,7 @@ test("Japanese pointing becomes a point target", () => {
     label: "equals button",
   });
   assert.deepEqual(pointTarget("保存ボタンを指して", "ja", 160), {
-    label: "保存 button",
+    label: "save button",
   });
   assert.equal(pointTarget("保存して、閉じて", "ja", 160), undefined);
 });
@@ -80,4 +80,44 @@ test("misheard Japanese command words are corrected before matching", () => {
   // Ordinary sentences stay untouched and reach the model.
   assert.equal(local("ピコールの話をして", "ja", "win32"), undefined);
   assert.equal(pointTarget("保存して、閉じて", "ja", 160), undefined);
+});
+
+test("expanded fixed phrases skip the model, compounds do not", () => {
+  assert.deepEqual(local("保存して", "ja", "win32"), {
+    action: "press",
+    text: "primary+s",
+  });
+  assert.deepEqual(local("コピーして", "ja"), {
+    action: "press",
+    text: "primary+c",
+  });
+  assert.deepEqual(local("貼り付けて", "ja"), {
+    action: "press",
+    text: "primary+v",
+  });
+  assert.deepEqual(local("ウィンドウを閉じて", "ja", "win32"), {
+    action: "press",
+    text: "alt+f4",
+  });
+  assert.equal(local("ウィンドウを閉じて", "ja", "darwin"), undefined);
+  assert.deepEqual(local("パワーポイントを起動して", "ja", "win32"), {
+    action: "open",
+    text: "powerpoint",
+  });
+  assert.deepEqual(local("save", "en", "win32"), {
+    action: "press",
+    text: "primary+s",
+  });
+  assert.deepEqual(local("close window", "en", "win32"), {
+    action: "press",
+    text: "alt+f4",
+  });
+  assert.equal(local("保存して閉じて", "ja", "win32"), undefined);
+  assert.equal(local("save and close", "en", "win32"), undefined);
+  assert.deepEqual(pointTarget("保存ボタンを指して", "ja", 160), {
+    label: "save button",
+  });
+  assert.deepEqual(pointTarget("閉じるを指して", "ja", 160), {
+    label: "close",
+  });
 });
