@@ -215,7 +215,7 @@ async function discover(provider, request = fetch, checkSpeech = true) {
 const vocabulary = {
   ar: "الحاسوب، الآلة الحاسبة، المتصفح، البريد، الإعدادات، التقويم.",
   hi: "डेस्कटॉप, कैलकुलेटर, ब्राउज़र, ईमेल, सेटिंग्स, कैलेंडर।",
-  ja: "デスクトップ、電卓、ブラウザ、メール、設定、カレンダー。",
+  ja: "エクセル、ワード、エッジ、電卓、メモ帳、クローム、ブラウザ、メール、設定、カレンダー、イコール、ボタン、ポインタ、指差し、クリック、スクロール、エンター、起動、デスクトップ。",
   ko: "데스크톱, 계산기, 브라우저, 메일, 설정, 달력.",
 };
 // A request that hit its own deadline, not a turn the person cancelled.

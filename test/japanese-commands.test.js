@@ -61,3 +61,23 @@ test("Japanese pointing becomes a point target", () => {
   });
   assert.equal(pointTarget("保存して、閉じて", "ja", 160), undefined);
 });
+
+test("misheard Japanese command words are corrected before matching", () => {
+  // Reported: 「イコールをポインタで指差しして」 heard as
+  // 「ピコールをポイントで指させてください」.
+  assert.deepEqual(
+    pointTarget("ピコールをポイントで指させてください", "ja", 160),
+    { label: "equals button" },
+  );
+  assert.deepEqual(pointTarget("イコールをポインタで指差しして", "ja", 160), {
+    label: "equals button",
+  });
+  assert.deepEqual(local("エクセルを機動して", "ja", "win32"), {
+    action: "open",
+    text: "excel",
+  });
+  assert.deepEqual(local("クリクして", "ja"), { action: "click" });
+  // Ordinary sentences stay untouched and reach the model.
+  assert.equal(local("ピコールの話をして", "ja", "win32"), undefined);
+  assert.equal(pointTarget("保存して、閉じて", "ja", 160), undefined);
+});

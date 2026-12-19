@@ -1,3 +1,4 @@
+const { correctJapanese } = require("../japanese-corrections");
 // The public representation never includes native IDs, window titles, input
 // values or process handles. Keep the original record for local hit testing.
 const roles = new Set([
@@ -111,7 +112,7 @@ function hit(items, x, y) {
 
 function pointTarget(text, language = "auto", limit = 96) {
   if (typeof text !== "string") return;
-  const command = text.trim();
+  const command = correctJapanese(text.trim());
   const label =
     /^(?:point (?:to|at)|highlight) (?:the )?(.{1,160}?)\s*[.?]?$/i.exec(
       command,
@@ -120,12 +121,12 @@ function pointTarget(text, language = "auto", limit = 96) {
   // Japanese pointing: "〜を指して". Translate the few words the local
   // model handles poorly in Japanese; keep the rest of the label as said.
   const ja =
-    /^(.{1,158}?)(?:を|に)?(?:指して|指し示して|指差して|ポイントして)[。！？.!?]?$/
+    /^(.{1,158}?)(?:を|に)?(?:ポインタで|ポイントで)?(?:指して|指し示して|指差して|ポイントして)[。！？.!?]?$/
       .exec(command)?.[1]
       ?.trim();
   if (ja && !/[、。！？、；,.!?;\p{Cc}\p{Cf}]/u.test(ja)) {
     const translated = ja
-      .replace(/^(?:＝|=|イコール)ボタン$/, "equals button")
+      .replace(/^(?:＝|=|イコール)(?:ボタン)?$/, "equals button")
       .replace(/ボタン$/, " button")
       .trim();
     if (translated.length <= limit) return { label: translated };

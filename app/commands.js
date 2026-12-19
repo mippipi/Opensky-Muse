@@ -1,6 +1,7 @@
 const { quickCommand } = require("./languages");
 const { shortcut } = require("./shortcuts");
 const { windowsApps } = require("./windows-apps");
+const { correctJapanese } = require("./japanese-corrections");
 const folders = ["desktop", "downloads", "documents", "pictures", "videos"];
 const programs = {
   calendar: ["Calendar", "outlookcal:"],
@@ -216,7 +217,7 @@ const japaneseKeys = {
 };
 function japanese(input, language, platform) {
   if (![undefined, "auto", "ja"].includes(language)) return;
-  const text = input.trim().replace(/[。！.!]+$/, "");
+  const text = correctJapanese(input.trim()).replace(/[。！.!]+$/, "");
   const open =
     /^(.+?)(?:のアプリ|アプリ)?(?:を|は)?(?:起動して|起動|開いて|立ち上げて|立ち上げる)$/.exec(
       text,
