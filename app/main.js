@@ -459,6 +459,17 @@ async function navigate(command) {
 // path to open, shell, file, clipboard or recording code.
 let mcpBridge = null;
 let screenLocked = false;
+// Bridge actions set the bar status through execute() but never go through
+// finish(), so without this the bar stays on "Clicking" and the own-pointer
+// overlay can stay up over the taskbar. Clear both when a bridge action or
+// stop ends, unless a local session owns the bar.
+function clearBridgeUi() {
+  clearOverlay();
+  if (!busy && !voice) {
+    doingNow = "";
+    ui("busy", false);
+  }
+}
 function bridgeScreenshot(frame) {
   const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(
     frame || "",
@@ -560,11 +571,15 @@ function createMcpBridge() {
           throw new BridgeToolError(
             "Opensky is busy. Stop the current session first.",
           );
-        clearOverlay();
-        await act([step], true);
+        try {
+          clearOverlay();
+          await act([step], true, true);
+        } finally {
+          clearBridgeUi();
+        }
       },
       async stop() {
-        clearOverlay();
+        clearBridgeUi();
       },
     },
   });
@@ -1583,21 +1598,21 @@ function countInput() {
   }, 10);
   counting.unref?.();
 }
-async function act(steps, localOnly = false) {
+async function act(steps, localOnly = false, bridge = false) {
   validate(steps);
   if (!steps.every((s) => ["label", "line", "box", "wait"].includes(s.action)))
     acted = true;
-  return runBatch(steps, localOnly);
+  return runBatch(steps, localOnly, undefined, bridge);
 }
 // A workflow resolves names as the desktop changes. Keep ownership of the
 // desktop and the expected pointer for the entire sequence, including waits.
-async function runBatch(steps, localOnly, resolveStep) {
+async function runBatch(steps, localOnly, resolveStep, bridge = false) {
   if (executing === epoch || reviewing())
     throw Error("Paused · Another action is pending.");
   const token = (executing = epoch);
   countInput();
   try {
-    return await execute(steps, localOnly, resolveStep);
+    return await execute(steps, localOnly, resolveStep, bridge);
   } finally {
     if (executing === token) executing = undefined;
   }
@@ -1624,7 +1639,7 @@ async function keyboardTarget(signal, check, expected) {
   if (!target) throw Error("Paused · The target changed. Ask again.");
   return target;
 }
-async function execute(steps, localOnly, resolveStep) {
+async function execute(steps, localOnly, resolveStep, bridge = false) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
@@ -1697,8 +1712,11 @@ async function execute(steps, localOnly, resolveStep) {
       await stays?.();
     };
     // It arrives while the target is checked, and before any question.
+    // Bridge actions never raise the own-pointer overlay: it covers the
+    // full display bounds, taskbar included, unlike bridge pointing which
+    // is confined to the work area.
     const shown =
-      ownPointer && s.x != null && (a === "move" || pointerInput)
+      ownPointer && !bridge && s.x != null && (a === "move" || pointerInput)
         ? showPointer(s)
         : null;
     const before = localOnly

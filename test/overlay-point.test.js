@@ -103,3 +103,32 @@ test("bridge pointing covers the work area so the taskbar stays visible", () => 
   assert.equal(pointer.x, 305);
   assert.ok(Math.abs(pointer.y - (754 * 1080) / 1032) < 1e-9);
 });
+
+test("bridge actions clear the bar status and overlay when they end", () => {
+  const main = require("node:fs").readFileSync(
+    require("node:path").join(__dirname, "..", "app", "main.js"),
+    "utf8",
+  );
+  // execute() sets "Clicking" via status(doing(s)); bridge actions skip
+  // finish(), so act/stop must clear it themselves or it sticks.
+  assert.match(main, /function clearBridgeUi\(\) \{\n  clearOverlay\(\);/);
+  assert.match(main, /doingNow = "";\n    ui\("busy", false\);/);
+  assert.match(
+    main,
+    /await act\(\[step\], true, true\);\n        \} finally \{\n          clearBridgeUi\(\);/,
+  );
+  assert.match(main, /async stop\(\) \{\n        clearBridgeUi\(\);/);
+});
+
+test("bridge actions never raise the full-bounds own-pointer overlay", () => {
+  const main = require("node:fs").readFileSync(
+    require("node:path").join(__dirname, "..", "app", "main.js"),
+    "utf8",
+  );
+  // showPointer raises the overlay over shared().bounds (taskbar included);
+  // bridge clicks must not, or the taskbar disappears under it.
+  assert.match(
+    main,
+    /ownPointer && !bridge && s\.x != null && \(a === "move" \|\| pointerInput\)/,
+  );
+});

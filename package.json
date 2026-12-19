@@ -1,7 +1,7 @@
 {
   "name": "opensky",
   "productName": "Opensky",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.2",
   "author": "Saad Kamal and Opensky contributors",
