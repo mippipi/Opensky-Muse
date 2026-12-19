@@ -19,6 +19,8 @@ async function setup(t, options = {}) {
     getTokenRecord: () => hashToken(TOKEN, "fixed-test-salt"),
     now: () => now,
     observationTtlMs: options.ttl ?? 30_000,
+    actionsEnabled: () => options.actions === true,
+    screenLocked: () => options.locked === true,
     handlers: {
       async status() {
         calls.push(["status"]);
@@ -51,6 +53,9 @@ async function setup(t, options = {}) {
       },
       async point(point) {
         calls.push(["point", point]);
+      },
+      async act(step) {
+        calls.push(["act", step]);
       },
       async stop() {
         calls.push(["stop"]);
@@ -89,7 +94,7 @@ test("token records verify without storing the token", () => {
   assert.equal(JSON.stringify(record).includes(TOKEN), false);
 });
 
-test("tool list is exactly the Phase 1 read-only set", async (t) => {
+test("tool list is exactly the bridge set", async (t) => {
   const { rpc } = await setup(t);
   const init = await rpc("initialize", { protocolVersion: "2025-06-18" });
   assert.equal(init.response.status, 200);
@@ -97,7 +102,13 @@ test("tool list is exactly the Phase 1 read-only set", async (t) => {
   const list = await rpc("tools/list", {});
   assert.deepEqual(
     list.body.result.tools.map((tool) => tool.name),
-    ["desktop_status", "desktop_observe", "desktop_point", "desktop_stop"],
+    [
+      "desktop_status",
+      "desktop_observe",
+      "desktop_point",
+      "desktop_act",
+      "desktop_stop",
+    ],
   );
   assert.deepEqual(
     TOOLS.map((tool) => tool.name),
@@ -126,6 +137,7 @@ test("status, observe, point by control, and stop work through MCP", async (t) =
     arguments: {},
   });
   assert.equal(status.body.result.structuredContent.read_only, true);
+  assert.equal(status.body.result.structuredContent.actions_enabled, false);
   assert.equal(status.body.result.structuredContent.front_app, "Notepad");
 
   const observed = await rpc("tools/call", {
@@ -161,7 +173,7 @@ test("status, observe, point by control, and stop work through MCP", async (t) =
 
 test("unknown and mutating tools are rejected", async (t) => {
   const { rpc, calls } = await setup(t);
-  for (const name of ["desktop_click", "desktop_type", "shell", "open_app"]) {
+  for (const name of ["desktop_click", "shell", "open_app", "read_clipboard"]) {
     const result = await rpc("tools/call", { name, arguments: {} });
     assert.equal(result.body.result.isError, true);
     assert.match(result.body.result.content[0].text, /Unknown tool/);
@@ -205,4 +217,198 @@ test("coordinate pointing validates bounds and exclusive forms", async (t) => {
     arguments: { observation_id: "obs_x", control_id: "ctrl_x", x: 1, y: 2 },
   });
   assert.equal(both.body.result.isError, true);
+});
+
+async function observe(rpc) {
+  const observed = await rpc("tools/call", {
+    name: "desktop_observe",
+    arguments: { include_screenshot: false },
+  });
+  return observed.body.result.structuredContent;
+}
+
+test("actions are refused while the settings switch is off", async (t) => {
+  const { rpc, calls } = await setup(t);
+  const data = await observe(rpc);
+  const result = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "click",
+      observation_id: data.observation_id,
+      control_id: data.controls[0].control_id,
+    },
+  });
+  assert.equal(result.body.result.isError, true);
+  assert.match(
+    result.body.result.content[0].text,
+    /Allow Muse to click and type/,
+  );
+  assert.equal(
+    calls.some(([name]) => name === "act"),
+    false,
+  );
+});
+
+test("click, type, key and scroll run when actions are enabled", async (t) => {
+  const { rpc, calls } = await setup(t, { actions: true });
+  const status = await rpc("tools/call", {
+    name: "desktop_status",
+    arguments: {},
+  });
+  assert.equal(status.body.result.structuredContent.actions_enabled, true);
+  assert.equal(status.body.result.structuredContent.read_only, false);
+
+  let data = await observe(rpc);
+  const clicked = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "click",
+      observation_id: data.observation_id,
+      control_id: data.controls[0].control_id,
+    },
+  });
+  assert.equal(clicked.body.result.structuredContent.acted, true);
+  assert.deepEqual(calls.at(-1), ["act", { action: "click", x: 500, y: 250 }]);
+
+  // The observation was consumed by the click.
+  const reused = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "click",
+      observation_id: data.observation_id,
+      x: 1,
+      y: 2,
+    },
+  });
+  assert.equal(reused.body.result.isError, true);
+  assert.match(reused.body.result.content[0].text, /expired/);
+
+  data = await observe(rpc);
+  const typed = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "type",
+      observation_id: data.observation_id,
+      text: "hello",
+    },
+  });
+  assert.equal(typed.body.result.structuredContent.text_length, 5);
+  assert.deepEqual(calls.at(-1), ["act", { action: "type", text: "hello" }]);
+
+  data = await observe(rpc);
+  const pressed = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "key",
+      observation_id: data.observation_id,
+      key: "ctrl+s",
+    },
+  });
+  assert.equal(pressed.body.result.structuredContent.key, "ctrl+s");
+  assert.deepEqual(calls.at(-1), ["act", { action: "press", text: "ctrl+s" }]);
+
+  data = await observe(rpc);
+  const scrolled = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "double_click",
+      observation_id: data.observation_id,
+      x: 100,
+      y: 200,
+    },
+  });
+  assert.equal(scrolled.body.result.structuredContent.action, "double_click");
+  assert.deepEqual(calls.at(-1), [
+    "act",
+    { action: "double_click", x: 100, y: 200 },
+  ]);
+
+  data = await observe(rpc);
+  const wheel = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "scroll",
+      observation_id: data.observation_id,
+      x: 500,
+      y: 500,
+      dy: 600,
+    },
+  });
+  assert.equal(wheel.body.result.structuredContent.dy, 600);
+  assert.deepEqual(calls.at(-1), [
+    "act",
+    { action: "scroll", x: 500, y: 500, dy: 600 },
+  ]);
+
+  const after = await rpc("tools/call", {
+    name: "desktop_status",
+    arguments: {},
+  });
+  assert.equal(
+    after.body.result.structuredContent.last_action.action,
+    "scroll",
+  );
+});
+
+test("stale observations, bad arguments and a locked screen are refused", async (t) => {
+  const { rpc, calls, advance } = await setup(t, { actions: true, ttl: 1000 });
+  const data = await observe(rpc);
+  advance(1001);
+  const stale = await rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "click",
+      observation_id: data.observation_id,
+      x: 1,
+      y: 2,
+    },
+  });
+  assert.equal(stale.body.result.isError, true);
+  assert.match(stale.body.result.content[0].text, /expired/);
+
+  const fresh = await observe(rpc);
+  for (const args of [
+    { action: "click", observation_id: fresh.observation_id, x: 1001, y: 2 },
+    { action: "type", observation_id: fresh.observation_id },
+    {
+      action: "key",
+      observation_id: fresh.observation_id,
+      x: 1,
+      y: 2,
+      key: "enter",
+    },
+    {
+      action: "scroll",
+      observation_id: fresh.observation_id,
+      x: 1,
+      y: 2,
+      dy: 0,
+    },
+    { action: "open", observation_id: fresh.observation_id },
+    { action: "click", x: 1, y: 2 },
+  ]) {
+    const result = await rpc("tools/call", {
+      name: "desktop_act",
+      arguments: args,
+    });
+    assert.equal(result.body.result.isError, true, JSON.stringify(args));
+  }
+  assert.equal(
+    calls.some(([name]) => name === "act"),
+    false,
+  );
+
+  const locked = await setup(t, { actions: true, locked: true });
+  const lockedData = await observe(locked.rpc);
+  const refused = await locked.rpc("tools/call", {
+    name: "desktop_act",
+    arguments: {
+      action: "click",
+      observation_id: lockedData.observation_id,
+      x: 1,
+      y: 2,
+    },
+  });
+  assert.equal(refused.body.result.isError, true);
+  assert.match(refused.body.result.content[0].text, /locked/);
 });

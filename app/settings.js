@@ -591,7 +591,7 @@ const pages = {
     const bridge = prefs.mcpBridge || {};
     return [
       tip(
-        "Phase 1 is read-only: status, one screenshot/control observation, pointing, and stop. No click, typing, keys, or app launch. / Phase 1は読み取り専用です。クリック・入力・キー・アプリ起動はできません。",
+        "Muse can observe and point. Clicking and typing need the switch below; once it is on, Muse acts without asking each time. / Museは画面確認と指差しができます。クリック・入力には下のスイッチが必要で、オンの間は毎回の確認なしで操作します。",
       ),
       toggles(
         "Enable Muse bridge / Museブリッジを有効化",
@@ -600,6 +600,12 @@ const pages = {
           : "Generate a key first / 先にキーを生成してください",
         bridge.enabled,
         attempt((on) => set("mcpBridgeEnabled", on)),
+      ),
+      toggles(
+        "Allow Muse to click and type / Museのクリック・入力を許可",
+        "No approval per action while on / オン中は操作ごとの承認なし",
+        bridge.actionsEnabled,
+        attempt((on) => set("mcpBridgeActionsEnabled", on)),
       ),
       row(
         "Bridge key / ブリッジキー",

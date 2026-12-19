@@ -11,6 +11,7 @@ const options = {
   slow: flag,
   shareControls: flag,
   mcpBridgeEnabled: flag,
+  mcpBridgeActionsEnabled: flag,
   automaticUpdates: flag,
   reviewMode: (value) => ["matters", "all", "never"].includes(value),
   speed: (value) => ["", "priority", "ultrafast"].includes(value),

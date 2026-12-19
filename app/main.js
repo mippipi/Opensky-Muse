@@ -12,6 +12,7 @@ const {
   ClipboardItem,
   nativeImage,
   shell,
+  powerMonitor,
 } = require("electron");
 // The request must survive failed session detection. Exit before registering
 // provider handlers or loading saved auto-listen preferences on any fallback.
@@ -131,6 +132,7 @@ const {
 const { language, translate } = require("./i18n");
 const {
   McpBridge,
+  ToolError: BridgeToolError,
   DEFAULT_PORT: MCP_BRIDGE_PORT,
   hashToken,
   generateToken,
@@ -450,10 +452,13 @@ async function navigate(command) {
     if (numberedEpoch === token) numberedEpoch = undefined;
   }
 }
-// Phase 1 Muse bridge: observation and pointing only. The handlers below
-// deliberately have no path to click, scroll, type, press, open, shell, file,
-// clipboard or recording code.
+// Muse bridge: observation and pointing, plus Phase 2 actions. Actions run
+// through the same execute() path as built-in commands (localOnly, so no
+// per-action approval) and only while the person has turned on
+// mcpBridgeActionsEnabled in Settings (off by default). There is still no
+// path to open, shell, file, clipboard or recording code.
 let mcpBridge = null;
+let screenLocked = false;
 function bridgeScreenshot(frame) {
   const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(
     frame || "",
@@ -474,6 +479,8 @@ function createMcpBridge() {
     port: MCP_BRIDGE_PORT,
     allowedHostSuffixes: [".ts.net"],
     getTokenRecord: () => config.mcpBridgeToken || null,
+    actionsEnabled: () => config.mcpBridgeActionsEnabled === true,
+    screenLocked: () => screenLocked,
     handlers: {
       async status() {
         const front = frontApp();
@@ -485,8 +492,10 @@ function createMcpBridge() {
           busy: Boolean(busy),
           voice_active: Boolean(voice),
           approval_pending: reviewing(),
-          screen_locked: null,
-          local_approval_required_for_actions: true,
+          screen_locked: screenLocked,
+          actions_enabled: config.mcpBridgeActionsEnabled === true,
+          local_approval_required_for_actions:
+            config.mcpBridgeActionsEnabled !== true,
         };
       },
       async observe({ includeScreenshot, includeControls, maxControls }) {
@@ -545,6 +554,14 @@ function createMcpBridge() {
           pointing = false;
           throw Error("Pointer overlay is unavailable.");
         }
+      },
+      async act(step) {
+        if (busy || voice || live)
+          throw new BridgeToolError(
+            "Opensky is busy. Stop the current session first.",
+          );
+        clearOverlay();
+        await act([step], true);
       },
       async stop() {
         clearOverlay();
@@ -731,6 +748,7 @@ function settings() {
     shareControls: config.shareControls === true,
     mcpBridge: {
       enabled: config.mcpBridgeEnabled === true,
+      actionsEnabled: config.mcpBridgeActionsEnabled === true,
       hasToken: Boolean(config.mcpBridgeToken?.hash),
       listening: Boolean(mcpBridge?.listening),
       port: MCP_BRIDGE_PORT,
@@ -807,7 +825,11 @@ handle("mcpBridge", async (action) => {
     return { token, settings: settings() };
   }
   if (action === "revoke") {
-    const next = { ...config, mcpBridgeEnabled: false };
+    const next = {
+      ...config,
+      mcpBridgeEnabled: false,
+      mcpBridgeActionsEnabled: false,
+    };
     delete next.mcpBridgeToken;
     write(next);
     await syncMcpBridge();
@@ -2476,6 +2498,12 @@ if (relaunch) {
   app.quit();
 else
   app.whenReady().then(() => {
+    powerMonitor.on("lock-screen", () => {
+      screenLocked = true;
+    });
+    powerMonitor.on("unlock-screen", () => {
+      screenLocked = false;
+    });
     startedAtLogin = login.launchedAtLogin();
     locale = language(app.getPreferredSystemLanguages()[0] || app.getLocale());
     configPath = path.join(app.getPath("userData"), "preferences.json");

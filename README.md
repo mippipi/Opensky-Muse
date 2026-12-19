@@ -1,6 +1,8 @@
 > **Muse fork (mippipi/Opensky-Muse).** This fork is based on upstream
-> Opensky 0.9.2 and adds a Phase 1 read-only MCP bridge for Muse
-> (status / observe / point / stop; no clicking). Fork versions are 1.0.x.
+> Opensky 0.9.2 and adds an MCP bridge for Muse
+> (status / observe / point / act / stop). Clicking and typing through the
+> bridge need the "Allow Muse to click and type" switch in Settings, which
+> is off by default. Fork versions are 1.0.x.
 > Installed copies auto-update from this repository's GitHub Releases,
 > never from upstream, so an upstream release cannot replace the bridge
 > build. Windows builds are **unsigned**; SmartScreen / Smart App Control

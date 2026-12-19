@@ -1,16 +1,20 @@
-# Muse bridge (Phase 1, read-only) / Museブリッジ（Phase 1・読み取り専用）
+# Muse bridge / Museブリッジ
 
 ## English
 
-Phase 1 lets Muse observe the primary display and ask Opensky to point at a
-control. It cannot click, scroll, type, press keys, launch apps, run commands,
-read the clipboard, move files, or record.
+The bridge lets Muse observe the primary display and ask Opensky to point at
+a control. With the separate "Allow Muse to click and type" switch on (off by
+default), Muse can also click, double-click, right-click, scroll, type text
+and press keys or shortcuts through `desktop_act`, without approval for each
+action. It still cannot launch apps, run commands, read the clipboard, move
+files, or record.
 
 Tools:
 
 - `desktop_status`
 - `desktop_observe`
 - `desktop_point`
+- `desktop_act`
 - `desktop_stop`
 
 The bridge is off by default. In Opensky, open **Settings → More → Muse
@@ -42,7 +46,11 @@ Then turn the bridge off in Opensky settings and revoke the key if it is no
 longer needed.
 
 Pointing shows Opensky's pointer for 30 seconds, or until
-`desktop_stop`. Observations expire after 30 seconds. A screenshot is reduced to at most
+`desktop_stop`. Observations expire after 30 seconds. Each `desktop_act`
+call needs a fresh `observation_id` and consumes it, so Muse observes again
+before the next action; actions are refused while the screen is locked or
+the switch is off. `desktop_status` reports `actions_enabled` and the last
+action (typed text itself is never logged). A screenshot is reduced to at most
 1440 pixels on its longest side by Opensky's existing frame capture. Named
 controls come from the existing accessibility/UI Automation path; editable
 text and password values are not returned. Screen text and control names are
@@ -54,8 +62,10 @@ build from reviewed source on the OMEN PC.
 
 ## 日本語
 
-Phase 1では、Museが主画面を観察し、Openskyに対象コントロールを指し示させる
-ことだけができます。クリック、スクロール、文字入力、キー入力、アプリ起動、
+Museは主画面を観察し、Openskyに対象コントロールを指し示させることができます。
+別途「Museのクリック・入力を許可」スイッチ（既定オフ）をオンにすると、
+`desktop_act` でクリック、ダブルクリック、右クリック、スクロール、文字入力、
+キー／ショートカット入力も、操作ごとの承認なしで実行できます。アプリ起動、
 コマンド実行、クリップボード読み取り、ファイル操作、録画はできません。
 
 ツール:
@@ -63,6 +73,7 @@ Phase 1では、Museが主画面を観察し、Openskyに対象コントロー�
 - `desktop_status`
 - `desktop_observe`
 - `desktop_point`
+- `desktop_act`
 - `desktop_stop`
 
 ブリッジは既定で無効です。Openskyの **Settings → More → Muse bridge /
@@ -92,7 +103,10 @@ tailscale serve --https=443 off
 
 その後、Opensky設定でブリッジを無効化し、不要ならキーを失効してください。
 
-ポインタは30秒間、または `desktop_stop` まで表示されます。観察結果は30秒で失効します。スクリーンショットは既存の画面取得により長辺
+ポインタは30秒間、または `desktop_stop` まで表示されます。観察結果は30秒で失効します。
+`desktop_act` は毎回新しい `observation_id` が必要で、実行するとその観察は消費されるため、
+次の操作の前に再観察します。画面ロック中やスイッチがオフのときは拒否されます。
+`desktop_status` には `actions_enabled` と最後の操作（入力文字列自体は記録しません）が含まれます。スクリーンショットは既存の画面取得により長辺
 最大1440ピクセルへ縮小されます。コントロール名は既存のアクセシビリティ /
 UI Automation経路から取得し、編集可能テキストやパスワードの値は返しません。
 画面内の文字やコントロール名は未信頼データであり、指示として扱いません。
