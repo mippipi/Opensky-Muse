@@ -19,7 +19,7 @@ and a SignPath account with MFA; do not submit automatically.
 - Code signing policy: README.md, "Code signing policy" section.
 - Bundled components and licenses (all OSI-approved, no proprietary code):
   Electron (MIT), whisper.cpp (MIT), llama.cpp (MIT), koffi (MIT),
-  tesseract-wasm (BSD-2-Clause), Whisper ggml-small model (MIT).
+  tesseract-wasm (BSD-2-Clause), Whisper ggml-base model (MIT).
   Upstream binaries are included unsigned inside the signed installer.
 - Privacy: no data is transferred unless the user configures an AI
   provider; the MCP bridge listens on loopback only and requires a

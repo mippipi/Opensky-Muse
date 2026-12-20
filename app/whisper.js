@@ -7,13 +7,13 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { wave } = require("./speech");
 
 // scripts/whisper.js builds these files for the installer.
-// large-v3-turbo keeps the large-v3 encoder (where most accuracy comes
-// from) with a much smaller decoder, so it hears Japanese far better than
-// small while staying fast on the graphics card. q5_0 keeps it near the
-// size of medium q5_0.
-const model = "ggml-large-v3-turbo-q5_0.bin";
+// The small base model is the one this fork started with. Larger models
+// (small, then large-v3-turbo) were tried for Japanese and made no
+// practical difference, so the fork went back to base: it starts and
+// transcribes faster and keeps the installer about 500 MB smaller.
+const model = "ggml-base-q5_1.bin";
 const modelDigest =
-  "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
+  "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898";
 function programs(platform) {
   return platform === "win32"
     ? ["whisper-server.exe", "whisper-server-compat.exe"]

@@ -142,7 +142,7 @@ jobs:
 
           - Upstream Opensky 0.9.3 and 0.9.4 merged in: ChatGPT setup/reply fixes, fewer false pauses on Windows, update-check fixes, voice tasks can run on a chosen second screen (Settings -> More -> Screen to share until you quit) while you type on the other, and the Mac Dock icon is restored.
           - Muse MCP bridge (status / observe / point / act / stop) with click/type and privileged actions behind default-off settings switches; bridge observation, pointing and actions follow the chosen shared screen.
-          - Japanese direct voice commands, GPU speech recognition (Whisper large-v3-turbo) and GPU on-device model (Vulkan), each with processor fallback.
+          - Japanese direct voice commands, GPU speech recognition (Whisper base model; larger models were tried and made no practical difference, so this release returns to the original small model and the installer is about 500 MB smaller) and GPU on-device model (Vulkan), each with processor fallback.
           - Overlays stay inside the work area (the taskbar is never covered) and are cleared when actions finish, stop or fail. The bar-at-launch setting controls whether the bar opens at startup.
           - Auto-update: installed copies update from this repository's releases, never from upstream.
           - UNSIGNED build: Windows SmartScreen / Smart App Control may warn or block it.

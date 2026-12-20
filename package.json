@@ -1,7 +1,7 @@
 {
   "name": "opensky",
   "productName": "Opensky",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "private": true,
   "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.4",
   "author": "Saad Kamal and Opensky contributors",
@@ -54,7 +54,7 @@
           "to": "whisper",
           "filter": [
             "whisper-server",
-            "ggml-large-v3-turbo-q5_0.bin",
+            "ggml-base-q5_1.bin",
             "LICENSE"
           ]
         },
@@ -97,7 +97,7 @@
             "whisper-server.exe",
             "whisper-server-compat.exe",
             "vulkan-1.dll",
-            "ggml-large-v3-turbo-q5_0.bin",
+            "ggml-base-q5_1.bin",
             "LICENSE"
           ]
         },
