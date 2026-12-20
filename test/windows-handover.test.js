@@ -21,6 +21,7 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
     clicks: 0, // How often the person pressed a mouse button.
     frame: 1,
     sent: [],
+    opened: [],
     ended: [],
     marks: [],
   };
@@ -59,7 +60,9 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
     });
     return 1;
   };
-  const held = (key) => (state.down.has(key) ? -32768 : 0);
+  const held = guard.windowsKeyboard((key) =>
+    state.down.has(key) ? -32768 : 0,
+  );
   const time = { delay: pass, now: () => state.now };
   const driver = {
     active: () => state.front,
@@ -73,6 +76,7 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
     strokes: () => state.strokes,
     focus: (window) => state.switchTo(state.lands ?? window),
     typing: () => guard.windowsTyping(held),
+    beginInput: held.begin,
     pressing: () => [1, 2, 4].some((button) => held(button) < 0),
     enterHeld: () => held(ENTER) < 0,
     heldKeys: () => [...guard.windowsKeys(held)],
@@ -114,7 +118,7 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
   const mocks = {
     electron: {
       app: { requestSingleInstanceLock: () => false, quit() {}, on() {} },
-      shell: { openExternal: async () => {} },
+      shell: { openExternal: async (url) => state.opened.push(url) },
       ipcMain,
       globalShortcut: {
         register() {},
@@ -122,7 +126,8 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
         isRegistered: () => false,
       },
       screen: {
-        getPrimaryDisplay: () => ({ bounds }),
+        getPrimaryDisplay: () => ({ id: 1, bounds }),
+        getAllDisplays: () => state.displays ?? [{ id: 1, bounds }],
         getCursorScreenPoint: () => ({ x: 500, y: 500 }),
         dipToScreenPoint: (point) => point,
         dipToScreenRect: (_, rect) => rect,
@@ -144,8 +149,18 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
       letGo: (...args) => visibility.letGo(...args, "win32"),
     },
     "./updates": { Updates: class {} },
+    "./codex": {
+      Subscription: class {
+        async ask(text) {
+          state.question = text;
+        }
+      },
+    },
     "./controls/platform": {
-      platformAccess: () => ({ close() {}, run: async () => null }),
+      platformAccess: () => ({
+        close() {},
+        run: async (op, args) => state[op]?.(args) ?? null,
+      }),
     },
     "./controls/front": {
       ...require("../app/controls/front"),
@@ -158,7 +173,8 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
     "./controls/review": {
       reviewing: () => false,
       patchMatches: (a, b) => a === b,
-      async approve(_, __, { onShortcut }) {
+      async approve(proposal, __, { onShortcut }) {
+        state.proposal = proposal;
         state.asked = true;
         if (state.answer === "keys") onShortcut();
         state.onAnswer?.();
@@ -181,9 +197,19 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
         webContents: { send: (_, mark) => mark && state.marks.push(mark.text) } };
       guard.read = async () => String(state.frame);
       guard.delay = delay;
-      live = { rate: 16000, interrupt: cancel, close() {} };
+      live = { rate: 16000, interrupt: cancel, close() {},
+        async ask(text) { state.question = text; arm(); } };
       return {
         run, act, stop, arm, finish, rested, choose,
+        workOn(id) {
+          workScreen.choose(id);
+          guard.access.focus = async () => state.focused?.();
+        },
+        runDisconnected(text) {
+          live = null;
+          config.provider = "chatgpt";
+          return run(text);
+        },
         // The AI gets a picture first.
         async look() {
           const frame = await guard.read();
@@ -232,6 +258,59 @@ function submit(desk, text, { hold = 90, keys = [ENTER] } = {}) {
   return desk.api.run(text);
 }
 const ends = (desk) => desk.ended.map(({ kind }) => kind);
+
+test("a paused local lookup cannot start a new AI request", async (t) => {
+  const text = "point to Save";
+  for (const pause of [false, true]) {
+    const desk = desktop(t);
+    desk.snapshot = async () => {
+      if (pause) desk.barFocused = true;
+      await desk.tick();
+      return null;
+    };
+    await desk.api.runDisconnected(text);
+    assert.deepEqual(ends(desk), pause ? ["paused"] : []);
+    assert.equal(desk.question, pause ? undefined : text);
+  }
+});
+
+for (const [name, key] of [
+  ["Hangul", 0x15],
+  ["Play/Pause", 0xb3],
+]) {
+  test(`a latched ${name} key allows a typed request, a fresh press pauses it`, async (t) => {
+    const desk = desktop(t);
+    desk.down.add(key);
+    const question = "Describe this window. Do not click or type.";
+    await submit(desk, question);
+    assert.deepEqual(desk.ended, []);
+    assert.equal(desk.question, question);
+    await desk.tick();
+    desk.down.delete(key);
+    await desk.tick();
+    assert.deepEqual(desk.ended, []);
+    desk.down.add(key);
+    await desk.tick();
+    assert.deepEqual(ends(desk), ["paused"]);
+    assert.deepEqual(desk.sent, []);
+  });
+
+  test(`a latched ${name} key does not hide typing during voice requests`, async (t) => {
+    for (const pressed of [A, SHIFT, 27]) {
+      const desk = desktop(t);
+      desk.down.add(key);
+      await desk.api.listen();
+      await desk.pass(50);
+      desk.api.arm();
+      await desk.tick();
+      assert.deepEqual(desk.ended, []);
+      desk.down.add(pressed);
+      await desk.tick();
+      assert.deepEqual(ends(desk), ["paused"]);
+      assert.deepEqual(desk.sent, []);
+    }
+  });
+}
 
 for (const gap of [0, 8, 60, 250])
   test(`a typed command survives ${gap} ms without a foreground window`, async (t) => {
@@ -347,6 +426,208 @@ function working(t, options) {
   desk.barFocused = false;
   return desk;
 }
+
+// A video editor fills the display to the left. Someone is typing in the
+// foreground app on the right. No real pointer, keyboard or display is used.
+function twoScreens(t) {
+  const desk = working(t);
+  const bounds = { x: 0, y: 0, width: 1000, height: 1000 };
+  desk.displays = [
+    { id: 1, bounds },
+    { id: 2, bounds: { ...bounds, x: -1000 } },
+  ];
+  desk.focused = () => ({
+    window: "notes",
+    frame: bounds,
+    field: { ...bounds, id: "draft" },
+  });
+  desk.front = "notes";
+  desk.api.workOn(2);
+  desk.snapshot = ({ at } = {}) => {
+    desk.anchor = at;
+    return {
+      window: "video",
+      controls: [
+        {
+          role: "button",
+          id: "play",
+          name: "Play",
+          x: -550,
+          y: 450,
+          width: 100,
+          height: 100,
+        },
+      ],
+    };
+  };
+  desk.pressed = [];
+  desk.press = (target) => {
+    desk.pressed.push(target);
+    desk.frame++;
+    return true;
+  };
+  desk.driver.move = () => assert.fail("must not borrow the mouse");
+  return desk;
+}
+
+test("voice can press a verified button while I type on the other screen", async (t) => {
+  const desk = twoScreens(t);
+  await desk.api.listen();
+  await desk.api.look();
+  desk.down.add(A);
+  desk.api.arm();
+  await desk.tick();
+  assert.deepEqual(ends(desk), []);
+  await desk.api.act([click]);
+  assert.deepEqual(desk.anchor, { x: -500, y: 500 });
+  assert.equal(desk.proposal.item.name, "Play");
+  assert.ok(!desk.proposal.app, "the app I am typing in is not the editor");
+  assert.equal(desk.pressed.length, 1);
+  assert.equal(desk.pressed[0].window, "video");
+  assert.deepEqual(desk.pressed[0].at, desk.anchor);
+  assert.equal(desk.front, "notes");
+  assert.deepEqual(desk.sent, []);
+});
+
+test("voice can answer and press a button in another visible app on a single screen", async (t) => {
+  const desk = twoScreens(t);
+  desk.api.workOn(1);
+  desk.displays.pop();
+  desk.focused = () => ({
+    window: "notes",
+    frame: { x: 0, y: 0, width: 350, height: 800 },
+  });
+  desk.snapshot = ({ at } = {}) =>
+    at
+      ? {
+          window: "video",
+          controls: [
+            {
+              role: "button",
+              id: "play",
+              name: "Play",
+              x: 450,
+              y: 450,
+              width: 100,
+              height: 100,
+            },
+          ],
+        }
+      : { window: "notes", controls: [] };
+  await desk.api.listen();
+  await desk.api.look();
+  desk.down.add(A);
+  desk.api.arm();
+  await desk.tick();
+  assert.deepEqual(ends(desk), []);
+  await desk.api.act([{ action: "wait" }, click]);
+  assert.equal(desk.pressed.length, 1);
+  assert.equal(desk.pressed[0].window, "video");
+  assert.deepEqual(desk.pressed[0].at, { x: 500, y: 500 });
+  // A later picture in this turn must keep looking at the editor.
+  let stayed;
+  desk.snapshot = ({ at }) => {
+    stayed = at;
+    return { window: "replacement", controls: [] };
+  };
+  await desk.api.look();
+  await assert.rejects(desk.api.act([click]), /Paused/);
+  assert.deepEqual(stayed, { x: 500, y: 500 });
+  assert.equal(desk.pressed.length, 1);
+  // Lifting a key momentarily does not free up the keyboard for the model.
+  desk.down.delete(A);
+  await assert.rejects(desk.api.act([type]), /Paused/);
+  assert.deepEqual(desk.sent, []);
+});
+
+test("a voice request never clicks where I am typing or launches an app between keystrokes", async (t) => {
+  const desk = twoScreens(t);
+  desk.api.workOn(1);
+  desk.displays.pop();
+  desk.snapshot = () => ({ window: "notes", controls: [] });
+  await desk.api.listen();
+  await desk.api.look();
+  desk.down.add(A);
+  desk.api.arm();
+  await desk.tick();
+  desk.down.delete(A);
+  await assert.rejects(desk.api.act([click]), /Paused/);
+  await assert.rejects(
+    desk.api.act([{ action: "open", text: "notes" }]),
+    /Paused/,
+  );
+  assert.deepEqual([...desk.pressed, ...desk.sent, ...desk.opened], []);
+});
+
+test("off-screen keys, unknown buttons and pointer fallbacks never reach my app", async (t) => {
+  for (const step of [
+    type,
+    press,
+    click,
+    { ...click, x: 900 },
+    { action: "scroll", dy: 100 },
+    { action: "open", text: "notes" },
+  ]) {
+    const desk = twoScreens(t);
+    desk.press = () => "unsent";
+    await desk.api.look();
+    await assert.rejects(desk.api.act([step]), /Paused/);
+    assert.deepEqual([...desk.sent, ...desk.opened], []);
+  }
+});
+
+test("a brief keystroke between voice checks reserves the keyboard until the next request", async (t) => {
+  const desk = twoScreens(t);
+  desk.api.workOn(1);
+  desk.displays.pop();
+  await desk.api.listen();
+  desk.api.arm();
+  desk.strokes++;
+  await assert.rejects(desk.api.act([press], true), /Paused/);
+  assert.deepEqual(desk.sent, []);
+  desk.api.finish("Done");
+  desk.api.arm();
+  await desk.api.act([press], true);
+  assert.deepEqual(desk.sent, [["notes", "enter"]]);
+});
+
+test("a foreground click uses the chosen screen, even with a negative origin", async (t) => {
+  const desk = twoScreens(t);
+  desk.focused = () => ({ window: "video", frame: desk.displays[1].bounds });
+  desk.driver.move = () => {};
+  desk.driver.click = (point) => desk.sent.push(point);
+  await desk.api.act([click], true);
+  assert.deepEqual(desk.sent, [{ x: -500, y: 500 }]);
+});
+
+test("a window spanning both screens cannot receive a shortcut", async (t) => {
+  const desk = twoScreens(t);
+  desk.focused = () => ({
+    window: "ambiguous",
+    frame: { x: -300, y: 40, width: 800, height: 700 },
+  });
+  await assert.rejects(desk.api.act([press], true), /Paused/);
+  assert.deepEqual(desk.sent, []);
+});
+
+test("Stop, returning to the editor or losing the screen during review cancels background input", async (t) => {
+  for (const change of ["stop", "focus", "remove"]) {
+    const desk = twoScreens(t);
+    await desk.api.look();
+    desk.onAnswer = () => {
+      if (change === "stop") desk.api.stop();
+      if (change === "focus")
+        desk.focused = () => ({
+          window: "video",
+          frame: desk.displays[1].bounds,
+        });
+      if (change === "remove") desk.displays.pop();
+    };
+    await assert.rejects(desk.api.act([click]));
+    assert.ok(desk.asked);
+    assert.deepEqual([...desk.pressed, ...desk.sent], []);
+  }
+});
 const chord = (desk) => {
   for (const key of [CTRL, 0xa2, SHIFT, 0xa0, ENTER]) desk.down.add(key);
   desk.later(120, () => desk.down.delete(ENTER));
@@ -523,6 +804,20 @@ test("the first picture waits until the window has drawn its ring again", async 
   assert(desk.now < 300);
 });
 
+test("opening the bar during a wait prevents the next app launch", async (t) => {
+  for (const pause of [false, true]) {
+    const desk = working(t);
+    if (pause) desk.later(200, () => (desk.barFocused = true));
+    const pending = desk.api.act([
+      { action: "wait" },
+      { action: "open", text: "spotify" },
+    ]);
+    if (pause) await assert.rejects(pending, /You took control/);
+    else await pending;
+    assert.deepEqual(desk.opened, pause ? [] : ["spotify:"]);
+  }
+});
+
 test("text for an app waits for its new window, not the one that's open", async (t) => {
   // Another document is in front, and a clock moves. Windows opens a new one.
   const desk = working(t);
@@ -616,6 +911,30 @@ test("clicking the bar between two spoken requests isn’t a takeover", async (t
   desk.api.arm();
   await desk.tick();
   assert.deepEqual(ends(desk), ["paused"]);
+});
+
+test("refocusing the bar pauses this request only, unless the person types there", async (t) => {
+  for (const editing of [false, true]) {
+    const desk = desktop(t);
+    await desk.api.listen();
+    await desk.pass(50);
+    desk.api.busy = true;
+    desk.api.arm();
+    desk.front = "bar";
+    desk.barFocused = true;
+    desk.api.barFocused();
+    if (editing) desk.api.barTyped({ type: "keyDown" });
+    await desk.tick();
+    assert.deepEqual(ends(desk), ["paused"]);
+    assert.equal(desk.front, "bar");
+    desk.ended.length = 0;
+    desk.api.arm();
+    await desk.pass(50);
+    await desk.tick();
+    assert.deepEqual(ends(desk), editing ? ["paused"] : []);
+    assert.equal(desk.front, editing ? "bar" : "editor");
+    assert.deepEqual(desk.sent, []);
+  }
 });
 
 test("a pause reads the same in every language", async (t) => {

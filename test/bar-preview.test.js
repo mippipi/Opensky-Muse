@@ -47,6 +47,7 @@ function loadBar(options = {}) {
       },
       getContext: () => ({ measureText: (t) => ({ width: t.length * 7 }) }),
       focus() {},
+      async play() {},
     };
   }
   const get = (id) => {
@@ -82,7 +83,7 @@ function loadBar(options = {}) {
     navigator: {
       mediaDevices: {
         getUserMedia: options.getUserMedia || (async () => stream),
-        getDisplayMedia: async () => stream,
+        getDisplayMedia: options.getDisplayMedia || (async () => stream),
       },
     },
     AudioContext: class {
@@ -123,7 +124,9 @@ function loadBar(options = {}) {
     },
     tr: (text, values) => translate("en", text, values),
     closeSettings() {},
-    openSettings() {},
+    openSettings() {
+      sandbox.closeSheet();
+    },
   };
   const source = fs.readFileSync(path.join(__dirname, "../app/bar.js"), "utf8");
   vm.runInNewContext(source, sandbox, { filename: "bar.js" });
@@ -143,6 +146,42 @@ function loadBar(options = {}) {
     submit: () => get("command").onsubmit({ preventDefault() {} }),
   };
 }
+
+test("leaving an update notice settles just that check, once", async () => {
+  const { ui, sent, key, buttons, submit, get } = loadBar();
+  const notice = (id) =>
+    ui("end", {
+      kind: "notice",
+      notice: {
+        title: "New version",
+        text: "Download?",
+        updateRequest: id,
+        left: { label: "Later", act: "dismiss" },
+        right: { label: "Download", act: "update" },
+      },
+    });
+  await notice(1);
+  await ui("open", "main");
+  await ui("open", "main");
+  assert.deepEqual(sent.splice(0), [["next", "dismiss", 1]]);
+  await notice(2);
+  await notice(3);
+  buttons()[1].onclick();
+  assert.deepEqual(sent.splice(0), [
+    ["next", "dismiss", 2],
+    ["next", "update", 3],
+  ]);
+  await notice(4);
+  key({ key: "Escape", preventDefault() {} });
+  await notice(5);
+  get("prompt").value = "sample";
+  await submit();
+  assert.deepEqual(sent, [
+    ["next", "dismiss", 4],
+    ["next", "dismiss", 5],
+    ["command", "sample"],
+  ]);
+});
 
 test("spoken words show in the bar and never land in the typed draft", async () => {
   const { get, sent, ui, submit } = loadBar();
@@ -359,6 +398,54 @@ test("only the current voice startup error reaches the bar after reset", async (
     await ui("reset");
   }
 });
+
+test("the bar keeps setup's trial number with the microphone request", async () => {
+  const requests = [];
+  const { ui } = loadBar({
+    invoke: async (name, ...args) => {
+      if (name === "voice") requests.push(args);
+    },
+  });
+  await ui("listen", 42);
+  assert.deepEqual(requests, [[false, 42]]);
+});
+
+for (const phase of ["connecting", "listening"])
+  test("releasing the display keeps voice " + phase, async (t) => {
+    const connecting = Promise.withResolvers();
+    const track = { stop: t.mock.fn() };
+    const screen = { stop: t.mock.fn() };
+    const { sent, ui, submit, processors } = loadBar({
+      invoke: (name) =>
+        name === "voice" ? connecting.promise : Promise.resolve({}),
+      getUserMedia: async () => ({
+        getAudioTracks: () => [track],
+        getTracks: () => [track],
+      }),
+      getDisplayMedia: async () => ({
+        getVideoTracks: () => [screen],
+        getTracks: () => [screen],
+      }),
+    });
+    t.after(() => ui("reset"));
+    const start = submit();
+    if (phase === "connecting") await ui("release");
+    connecting.resolve({ rate: 24000, capture: true });
+    await start;
+    if (phase === "listening") await ui("release");
+    assert.equal(processors.length, 1);
+    assert.equal(track.stop.mock.callCount(), 0);
+    assert.equal(screen.stop.mock.callCount(), phase === "listening" ? 1 : 0);
+    const data = new ArrayBuffer(960);
+    processors[0].port.onmessage({ data });
+    track.onended();
+    assert.deepEqual(sent, [
+      ["audio", data],
+      ["stop", "microphone"],
+    ]);
+    assert.equal(track.stop.mock.callCount(), 1);
+    assert.equal(screen.stop.mock.callCount(), 1);
+  });
 
 test("a second press while voice connects opens no extra microphone", async () => {
   const connecting = Promise.withResolvers();

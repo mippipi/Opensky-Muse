@@ -129,12 +129,21 @@ function show(next, text = "") {
   announce(next === "listening" ? tr("Listening") : text);
   refresh();
 }
+let updateRequest;
+function answerUpdate(action = "dismiss") {
+  if (updateRequest === undefined) return;
+  sky.send("next", action, updateRequest);
+  updateRequest = undefined;
+}
 function closeSheet() {
+  answerUpdate();
   $("sheet").hidden = true;
   $("sheet").dataset.kind = "";
   $("sheet").replaceChildren();
 }
 function openSheet(kind, ...nodes) {
+  // A replacement can arrive without first closing the old sheet.
+  answerUpdate();
   if (!$("settings").hidden) closeSettings();
   $("sheet").replaceChildren(...nodes.filter(Boolean));
   $("sheet").dataset.kind = kind;
@@ -205,13 +214,25 @@ function showReply(text) {
 }
 // A problem or a decision. The main process sends the words and names the
 // action behind each button. Nothing here can approve anything.
-function notice({ title, text, left, right, progress }) {
+function notice({
+  title,
+  text,
+  left,
+  right,
+  progress,
+  updateRequest: request,
+}) {
   mode = "idle";
   said = "";
   const button = (kind, b) =>
     btn(kind, b.label, () => {
+      if (request !== undefined) {
+        if (request !== updateRequest) return;
+        answerUpdate(b.act);
+      }
       closeSheet();
       refresh();
+      if (request !== undefined) return;
       if (b.act === "settings") openSettings(b.page);
       else if (b.act === "mic") sky.invoke("permissions", "mic").catch(fail);
       else sky.send("next", b.act);
@@ -225,6 +246,7 @@ function notice({ title, text, left, right, progress }) {
       h(".prog", null, h("i", { style: `width:${progress}%` })),
     (left || right) && two(...buttons.filter(Boolean)),
   );
+  updateRequest = request;
   announce(title + ". " + text);
 }
 // Something to say when the bar has nothing else to show. It never covers a
@@ -294,10 +316,6 @@ $("gear").onblur = () => {
   over = panel.matches(":hover");
   refresh();
 };
-function release() {
-  version++;
-  releaseDisplay();
-}
 function releaseDisplay() {
   displayVersion++;
   if (recorder?.state === "recording") recorder.stop();
@@ -308,7 +326,8 @@ function releaseDisplay() {
   opening = null;
 }
 function reset() {
-  release();
+  version++;
+  releaseDisplay();
   clearTimeout(audioTimer);
   context?.close();
   context = null;
@@ -318,9 +337,9 @@ function reset() {
   if (!["idle", "done", "paused"].includes(mode)) show("idle");
   refresh();
 }
-async function startVoice(automatic) {
+async function startVoice(automatic, trialId) {
   const v = version;
-  const session = await sky.invoke("voice", automatic);
+  const session = await sky.invoke("voice", automatic, trialId);
   if (v !== version || !session) return;
   voice = true;
   show("listening");
@@ -393,13 +412,13 @@ let starting;
 // Stop clears the bar before a startup error shows. Only a new message or
 // request may replace that error.
 let startErrorTimer;
-async function beginVoice(automatic = false) {
+async function beginVoice(automatic = false, trialId) {
   if (starting === version) return;
   clearTimeout(startErrorTimer);
   if ($("sheet").dataset.kind === "offer") closeSheet();
   const requested = (starting = version);
   try {
-    await startVoice(automatic);
+    await startVoice(automatic, trialId);
   } catch (e) {
     // Stop can close the AudioContext while addModule is still loading.
     // A cancelled start must never shut down the next recording.
@@ -450,7 +469,8 @@ document.onkeydown = (e) => {
   if (!$("settings").hidden) settingsBack();
   else if (!$("sheet").hidden) {
     const { kind } = $("sheet").dataset;
-    if (kind === "notice") sky.send("next", "dismiss");
+    if (kind === "notice" && updateRequest === undefined)
+      sky.send("next", "dismiss");
     if (kind === "offer" && closing) sky.send("next", closing);
     closeSheet();
     refresh();
@@ -573,7 +593,7 @@ sky.on("ui", async (name, data) => {
       refresh();
       break;
     case "listen":
-      if (!voice) beginVoice();
+      if (!voice) beginVoice(false, data);
       break;
     case "review":
       // The question has its own window, right on top of the bar.
@@ -634,7 +654,8 @@ sky.on("ui", async (name, data) => {
       reset();
       break;
     case "release":
-      release();
+      // A previous task can finish while the microphone is opening.
+      releaseDisplay();
       break;
     case "cancel":
       if (recorder?.state === "recording") recorder.stop();

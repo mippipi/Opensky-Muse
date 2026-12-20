@@ -113,6 +113,13 @@ const korean = {
   "Continue for now": "일단 계속",
   "Open System Settings": "시스템 설정 열기",
   "Choose a screen": "화면 선택",
+  "Screen to share until you quit": "앱을 종료할 때까지 공유할 화면",
+  "Main screen": "기본 화면",
+  "Screen {number}": "화면 {number}",
+  "Choose a screen in Settings → More.":
+    "설정 → 더 보기에서 화면을 선택하세요.",
+  "Paused · Click the window on the shared screen, then carry on.":
+    "일시 정지 · 공유 화면에서 작업할 창을 클릭한 후 계속하세요.",
   "Open it from the tray": "트레이에서 열기",
   "Other apps already use the usual shortcuts. You can choose your own keys in Settings.":
     "일반적인 단축키는 다른 앱에서 이미 사용 중입니다. 설정에서 원하는 키를 선택할 수 있습니다.",
@@ -192,6 +199,8 @@ const korean = {
     "이미지를 볼 수 있는 모델이 없습니다. 볼 수 있는 모델을 불러오거나 이름을 입력하세요.",
   "Couldn’t reach {service}. Check your internet connection, then try again.":
     "{service}에 연결할 수 없습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.",
+  "{service} didn’t accept the request. Check your access or try again.":
+    "{service}에서 요청을 거부했습니다. 접근 권한을 확인하거나 다시 시도하세요.",
   "This key can’t use that model. Choose another one.":
     "이 키로는 해당 모델을 사용할 수 없습니다. 다른 모델을 선택하세요.",
   "This server needs a key, or didn’t accept the one you entered.":
@@ -866,6 +875,12 @@ const simplifiedChinese = {
   "Continue for now": "暂时继续",
   "Open System Settings": "打开系统设置",
   "Choose a screen": "选择屏幕",
+  "Screen to share until you quit": "退出前要共享的屏幕",
+  "Main screen": "主屏幕",
+  "Screen {number}": "屏幕 {number}",
+  "Choose a screen in Settings → More.": "在设置 → 更多中选择屏幕。",
+  "Paused · Click the window on the shared screen, then carry on.":
+    "已暂停 · 点击共享屏幕上的窗口，然后继续。",
   "Open it from the tray": "从托盘打开",
   "Other apps already use the usual shortcuts. You can choose your own keys in Settings.":
     "常用的快捷键已被其他应用占用。你可以在设置中自选按键。",
@@ -940,6 +955,8 @@ const simplifiedChinese = {
     "它的模型都看不了图片。请加载一个能看图片的，或输入模型名称。",
   "Couldn’t reach {service}. Check your internet connection, then try again.":
     "无法连接到 {service}。请检查网络连接，然后重试。",
+  "{service} didn’t accept the request. Check your access or try again.":
+    "{service} 未接受请求。请检查访问权限或重试。",
   "This key can’t use that model. Choose another one.":
     "此密钥无法使用该模型。请选择其他模型。",
   "This server needs a key, or didn’t accept the one you entered.":
@@ -1646,6 +1663,12 @@ const traditionalChinese = {
   "Continue for now": "暫時繼續",
   "Open System Settings": "開啟系統設定",
   "Choose a screen": "選擇螢幕",
+  "Screen to share until you quit": "結束程式前要分享的螢幕",
+  "Main screen": "主螢幕",
+  "Screen {number}": "螢幕 {number}",
+  "Choose a screen in Settings → More.": "在設定 → 更多中選擇螢幕。",
+  "Paused · Click the window on the shared screen, then carry on.":
+    "已暫停 · 按一下分享螢幕上的視窗，然後繼續。",
   "Open it from the tray": "從系統匣開啟",
   "Other apps already use the usual shortcuts. You can choose your own keys in Settings.":
     "常用的快速鍵已被其他應用程式佔用。你可以在設定中自選按鍵。",
@@ -1720,6 +1743,8 @@ const traditionalChinese = {
     "它的模型都看不了圖片。請載入一個能看圖片的，或輸入模型名稱。",
   "Couldn’t reach {service}. Check your internet connection, then try again.":
     "無法連接到 {service}。請檢查網路連線，然後重試。",
+  "{service} didn’t accept the request. Check your access or try again.":
+    "{service} 未接受要求。請檢查存取權限或重試。",
   "This key can’t use that model. Choose another one.":
     "此金鑰無法使用該模型。請選擇其他模型。",
   "This server needs a key, or didn’t accept the one you entered.":

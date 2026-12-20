@@ -140,9 +140,11 @@ jobs:
           $notes = @"
           Opensky Muse fork $version (based on Opensky $upstream).
 
-          - Phase 1 read-only MCP bridge for Muse (status / observe / point / stop, no clicking).
+          - Upstream Opensky 0.9.3 and 0.9.4 merged in: ChatGPT setup/reply fixes, fewer false pauses on Windows, update-check fixes, voice tasks can run on a chosen second screen (Settings -> More -> Screen to share until you quit) while you type on the other, and the Mac Dock icon is restored.
+          - Muse MCP bridge (status / observe / point / act / stop) with click/type and privileged actions behind default-off settings switches; bridge observation, pointing and actions follow the chosen shared screen.
+          - Japanese direct voice commands, GPU speech recognition (Whisper large-v3-turbo) and GPU on-device model (Vulkan), each with processor fallback.
+          - Overlays stay inside the work area (the taskbar is never covered) and are cleared when actions finish, stop or fail. The bar-at-launch setting controls whether the bar opens at startup.
           - Auto-update: installed copies update from this repository's releases, never from upstream.
-          - The on-device Qwen3-VL model now uses the graphics card (Vulkan) when one is available, falling back to the processor otherwise.
           - UNSIGNED build: Windows SmartScreen / Smart App Control may warn or block it.
           "@
           gh release create "v$version" --target "${{ github.sha }}" `

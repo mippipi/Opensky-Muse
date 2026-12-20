@@ -11,7 +11,7 @@ let prefs,
   single = false,
   // What stopped the current screen, if something did.
   trouble = "",
-  asked = false,
+  portalChecked = false,
   token = 0,
   task = 0,
   taskDone = false,
@@ -131,7 +131,7 @@ function go(next, problem = "") {
   token++;
   trouble = problem;
   step = next;
-  if (next !== "voice") asked = false;
+  if (next !== "access" || problem) portalChecked = false;
   scene.climb(heights[next]);
   $("win").classList.toggle("bright", next === "ready");
   rail();
@@ -465,6 +465,7 @@ const screens = {
       foot(next),
     );
     const mine = token;
+    let connecting = false;
     const gb = (bytes) => (bytes / 1e9).toFixed(1);
     const update = (state) => {
       if (mine !== token) return;
@@ -484,7 +485,7 @@ const screens = {
         tr("{size} GB free", { size: Math.floor(free) }),
       );
       bar.style.width = (100 * state.done) / (state.total || 1) + "%";
-      next.disabled = false;
+      next.disabled = connecting;
       const amount = tr("{done} of {total} GB", {
         done: gb(state.done),
         total: gb(state.total),
@@ -493,21 +494,11 @@ const screens = {
         model.state("ok", tr("Ready"));
         bar.style.width = "100%";
         next.textContent = tr("Continue");
-        next.onclick = async () => {
-          next.disabled = true;
-          await use();
-          after();
-        };
-      } else if (state.state === "getting") {
-        model.state("go", amount);
+        next.onclick = use;
+      } else if (state.state === "getting" || state.state === "checking") {
+        model.state("go", state.state === "checking" ? tr("Checking") : amount);
         next.textContent = tr("Continue while it downloads");
-        next.onclick = async () => {
-          await use();
-          after();
-        };
-      } else if (state.state === "checking") {
-        model.state("go", tr("Checking"));
-        next.textContent = tr("Continue while it downloads");
+        next.onclick = use;
       } else {
         const stopped = ["stopped", "failed", "changed"].includes(state.state);
         model.state(
@@ -540,10 +531,22 @@ const screens = {
       }
     };
     const use = async () => {
-      prefs = await sky.invoke("connect", {
-        connection: "here",
-        model: "qwen3-vl-2b",
-      });
+      if (connecting || mine !== token) return;
+      connecting = next.disabled = true;
+      try {
+        const saved = await sky.invoke("connect", {
+          connection: "here",
+          model: "qwen3-vl-2b",
+        });
+        if (mine !== token) return;
+        prefs = saved;
+      } catch (error) {
+        if (mine !== token) return;
+        $("sub").textContent = tr(reason(error));
+        connecting = next.disabled = false;
+        return;
+      }
+      after();
     };
     download = update;
     update(await sky.invoke("onDevice", "check"));
@@ -551,6 +554,7 @@ const screens = {
   key() {
     let service,
       choice,
+      attempt = 0,
       mine = token;
     const field = h("input.field", {
       type: "text",
@@ -565,18 +569,22 @@ const screens = {
     const next = primary(
       tr("Continue"),
       async () => {
+        const request = ++attempt;
         next.disabled = true;
         next.textContent = tr("Checking…");
         try {
-          prefs = await sky.invoke("connect", {
+          const saved = await sky.invoke("connect", {
             connection: choice.connection,
             model: choice.id,
             key: field.value.trim(),
           });
+          if (mine !== token || request !== attempt) return;
+          if (!saved) return read();
+          prefs = saved;
           field.value = "";
-          if (mine === token) after();
+          after();
         } catch (error) {
-          if (mine !== token) return;
+          if (mine !== token || request !== attempt) return;
           tag.replaceChildren(h("i.st.no"), tr("Not accepted"));
           note.replaceChildren(
             h("p.tip.warn", { role: "alert" }, tr(reason(error))),
@@ -906,7 +914,7 @@ const screens = {
   access() {
     const { input, screen } = prefs.permissions;
     const fine = (state) =>
-      state === "ready" || (!mac() && state === "test" && asked);
+      state === "ready" || (state === "test" && portalChecked);
     const all = fine(input) && fine(screen);
     const row = (kind, title, text, state, off) => {
       if (fine(state)) return line("ok", title, text, tr("On"));
@@ -1190,16 +1198,23 @@ function heard({ text, scroll, failed, reason }) {
 
 /* Access */
 async function openAccess(kind) {
-  asked = true;
+  const visit = token;
   try {
-    prefs.permissions = await sky.invoke(
+    const permissions = await sky.invoke(
       "permissions",
       kind === "ctl" ? "input" : "screen",
     );
+    if (visit !== token) return;
+    prefs.permissions = permissions;
     if (mac()) await sky.invoke("setup", "helper", kind);
-    else go("access");
+    else {
+      // A successful portal test closes the stream, so permissionState
+      // still says "test". Keep the result only while this step is open.
+      portalChecked = prefs.gnome;
+      go("access");
+    }
   } catch {
-    go("access", "later");
+    if (visit === token) go("access", "later");
   }
 }
 
