@@ -92,6 +92,11 @@ jobs:
           if (-not (Test-Path "C:\VulkanSDK\$version\Bin\glslc.exe")) { throw "glslc.exe missing after Vulkan SDK install" }
           "VULKAN_SDK=C:\VulkanSDK\$version" >> $env:GITHUB_ENV
           "C:\VulkanSDK\$version\Bin" >> $env:GITHUB_PATH
+      # npm ci --ignore-scripts leaves Electron undownloaded; the server
+      # builds copy vulkan-1.dll from Electron's dist, so fetch it first.
+      - name: Download Electron
+        if: steps.guard.outputs.exists != 'true'
+        run: node node_modules/electron/install.js
       - name: Build Windows installer
         if: steps.guard.outputs.exists != 'true'
         run: npm run dist -- --win nsis --x64 --publish never

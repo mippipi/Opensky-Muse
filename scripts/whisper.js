@@ -101,6 +101,10 @@ async function main() {
     const candidates = [
       process.env.VULKAN_SDK &&
         path.join(process.env.VULKAN_SDK, "Bin", "vulkan-1.dll"),
+      process.env.VULKAN_SDK &&
+        path.join(process.env.VULKAN_SDK, "Runtime", "x64", "vulkan-1.dll"),
+      process.env.SystemRoot &&
+        path.join(process.env.SystemRoot, "System32", "vulkan-1.dll"),
       path.join(
         __dirname,
         "..",

@@ -109,6 +109,9 @@ jobs:
           if (-not (Test-Path "C:\VulkanSDK\$version\Bin\glslc.exe")) { throw "glslc.exe missing after Vulkan SDK install" }
           "VULKAN_SDK=C:\VulkanSDK\$version" >> $env:GITHUB_ENV
           "C:\VulkanSDK\$version\Bin" >> $env:GITHUB_PATH
+      - name: Download Electron
+        if: runner.os == 'Windows'
+        run: node node_modules/electron/install.js
       - name: Package and inspect application
         run: npm run pack -- --publish never
       - name: Launch the built AppImage and archive on X11 and check GNOME relaunch
