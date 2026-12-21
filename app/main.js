@@ -78,6 +78,10 @@ const {
   listensOnOpen,
 } = require("./providers");
 const { setOption, opensBarAtLaunch } = require("./options");
+const {
+  backupPreferences,
+  restorePreferences,
+} = require("./preferences-backup");
 const { checkKey, inspectServer } = require("./connections");
 const { trouble, unanswered, unsure } = require("./trouble");
 const { serviceName, isLive } = require("./ai");
@@ -818,6 +822,11 @@ async function checkForUpdates() {
   await updates.check();
 }
 function write(next) {
+  // Keep a dated copy of the settings being replaced, so a damaged
+  // preferences.json can be restored instead of returning to setup.
+  try {
+    backupPreferences(configPath);
+  } catch {}
   // A full disk must not truncate the previous shortcut, approvals or keys.
   // Keep the new file private and on the same volume for replacement.
   const data = JSON.stringify(next);
@@ -3194,13 +3203,20 @@ else
       };
     }
     if (fs.existsSync(configPath)) {
+      let saved = null;
       try {
-        const saved = JSON.parse(fs.readFileSync(configPath, "utf8"));
-        if (saved && typeof saved === "object")
-          config = waylandOnly ? { language: saved.language } : askLess(saved);
-      } catch {
-        console.warn("Could not read preferences. Using defaults.");
+        saved = JSON.parse(fs.readFileSync(configPath, "utf8"));
+      } catch {}
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+        // Damaged settings restore from the newest backup when one exists.
+        try {
+          saved = restorePreferences(configPath);
+        } catch {}
+        if (saved) console.warn("Restored preferences from a backup.");
+        else console.warn("Could not read preferences. Using defaults.");
       }
+      if (saved && typeof saved === "object")
+        config = waylandOnly ? { language: saved.language } : askLess(saved);
     }
     packagedWhisper();
     useConnectorFolder(path.join(app.getPath("userData"), "connector"));

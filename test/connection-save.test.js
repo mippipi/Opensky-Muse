@@ -158,7 +158,10 @@ test("a partial settings write or failed replacement preserves the saved prefere
       /Disk full|File in use/,
     );
     assert.equal(readFileSync(file, "utf8"), original);
-    assert.deepEqual(fs.readdirSync(dir), ["preferences.json"]);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [
+      "backups",
+      "preferences.json",
+    ]);
   }
   failure = "";
   await invoke("set", "voice", false);
@@ -168,7 +171,7 @@ test("a partial settings write or failed replacement preserves the saved prefere
   assert.equal(saved.voice, false);
   if (process.platform !== "win32")
     assert.equal(fs.statSync(file).mode & 0o077, 0);
-  assert.deepEqual(fs.readdirSync(dir), ["preferences.json"]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["backups", "preferences.json"]);
 });
 
 test("Switch AI can check an inactive OpenRouter environment key without exposing it", async () => {
