@@ -119,7 +119,7 @@ test("bridge actions clear the bar status and overlay when they end", () => {
   assert.match(main, /doingNow = "";\n    ui\("busy", false\);/);
   assert.match(
     main,
-    /await act\(\[step\], true, true\);\n        \} finally \{\n          clearBridgeUi\(\);/,
+    /await act\(\[step\], true, undefined, true\);\n        \} finally \{\n          clearBridgeUi\(\);/,
   );
   assert.match(main, /async stop\(\) \{\n        clearBridgeUi\(\);/);
 });
@@ -132,7 +132,7 @@ test("bridge actions never raise the full-bounds own-pointer overlay", () => {
   // Bridge clicks never raise the own-pointer overlay at all.
   assert.match(
     main,
-    /ownPointer && !bridge && s\.x != null && \(a === "move" \|\| pointerInput\)/,
+    /ownPointer && !bridge && p \? showPointer\(s, p, bounds\)/,
   );
 });
 
@@ -177,6 +177,6 @@ test("main raises the overlay over the work area, never full bounds", () => {
     "utf8",
   );
   assert.doesNotMatch(main, /raiseOverlay\(overlay, shared\(\)\.bounds\)/);
-  assert.match(main, /overlayMark\(s, shared\(\)\)/);
+  assert.match(main, /overlayMark\(s, display\)/);
   assert.match(main, /\.\.\.primary\(\)\.workArea/);
 });

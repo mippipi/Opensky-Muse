@@ -133,6 +133,56 @@ test("Linux clicks only with the pointer exactly on target", async () => {
   assert.deepEqual(checked, ["move", "move", "click"]);
 });
 
+test("a positioned scroll corrects a small landing error before one wheel event", async () => {
+  for (const platform of ["linux", "darwin", "win32"]) {
+    const d = desk();
+    const move = d.driver.move;
+    d.driver.move = async (p) => {
+      await move(p);
+      if (d.log.length === 1) d.state.pointer = { ...p, x: p.x + 2 };
+    };
+    const checked = [];
+    await runner(d, { platform }).act(
+      [{ action: "scroll", x: 500, y: 500, dy: 300 }],
+      { verify: async (_, method) => checked.push(method) },
+    );
+    assert.deepEqual(checked, ["move", "move", "scroll"], platform);
+    assert.deepEqual(d.state.pointer, { x: 740, y: 450 }, platform);
+    assert.deepEqual(input(d.log), [["scroll", 300]], platform);
+  }
+});
+
+test("a scroll cannot correct past Stop, a changed target or a large movement", async () => {
+  for (const cause of ["stop", "target", "takeover", "stuck"]) {
+    const d = desk();
+    const move = d.driver.move;
+    const control = new AbortController();
+    d.driver.move = async (p) => {
+      await move(p);
+      d.state.pointer = { ...p, y: p.y + (cause === "takeover" ? 40 : 2) };
+    };
+    const errors = {
+      stop: /Cancelled/,
+      target: /target changed/,
+      takeover: /You took control/,
+      stuck: /moved off target/,
+    };
+    await assert.rejects(
+      runner(d).act([{ action: "scroll", x: 500, y: 500, dy: 300 }], {
+        signal: control.signal,
+        verify: async (_, method) => {
+          if (method !== "move" || !d.log.length) return;
+          if (cause === "stop") control.abort();
+          if (cause === "target") throw Error("target changed");
+        },
+      }),
+      errors[cause],
+    );
+    assert.deepEqual(input(d.log), [], cause);
+    assert.equal(d.log.length, cause === "stuck" ? 3 : 1, cause);
+  }
+});
+
 test("a positioned scroll stops on even a small nudge during the final target check", async () => {
   for (const platform of ["linux", "win32", "darwin"]) {
     const d = desk();
@@ -439,6 +489,32 @@ function fakeSpawn(calls) {
     return child;
   };
 }
+
+test("open videos uses Movies only on a Mac", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "opensky-open-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const calls = [];
+  const open = (platform) =>
+    createOpen({
+      platform,
+      home,
+      exec: async (file, args) => calls.push([file, ...args]),
+      run: fakeSpawn(calls),
+    })("videos");
+  const movies = path.join(home, "Movies");
+  const videos = path.join(home, "Videos");
+  fs.mkdirSync(videos);
+  await assert.rejects(open("darwin"), /Could not open the videos folder/);
+  fs.mkdirSync(movies);
+  await open("darwin");
+  await open("win32");
+  await open("linux");
+  assert.deepEqual(calls, [
+    ["/usr/bin/open", movies],
+    ["explorer.exe", videos],
+    ["xdg-open", videos],
+  ]);
+});
 
 test("open uses fixed tables per platform without a shell", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "opensky-open-"));

@@ -36,6 +36,8 @@ This applies to your own server, Vercel AI Gateway, OpenRouter and TrustedRouter
 
 ## Add voice with Whisper
 
+Once you’re listening with Whisper, you can say “Stop” or “Stop listening” on its own to end the session. “停止” and “중지” also work. Wait for the normal pause at the end of your sentence. To stop immediately, or when a live model hears you directly, press **Stop**. During a spoken approval, “Stop” declines the pending action.
+
 **The Mac and Windows apps include Whisper.** There’s nothing to install or start. Opensky runs it when you first use voice and stops it when you quit. While it’s in use, your audio stays on this computer. A live conversation sends your voice to that AI instead. Check **Settings → Voice** before you speak. It shows who hears you.
 
 The rest of this section is for Linux, or for running your own speech server. Set `OPENSKY_WHISPER_PORT` to use your server in place of the included one, for example to try the larger `small` model.
@@ -104,6 +106,8 @@ Start listening and ask “What color is the button now?” as you switch window
 | MonstarX Studio | `127.0.0.1:8080` | `OPENSKY_STUDIO_PORT` |
 | Whisper | `127.0.0.1:8178` | `OPENSKY_WHISPER_PORT` |
 | MiniCPM | `127.0.0.1:9060` | `OPENSKY_MINICPM_PORT` |
+
+If Ollama listens on port 11435, enter `http://localhost:11435/v1` under **Connect your own server**. For an existing Ollama connection from Opensky 0.8, set `$env:OPENSKY_OLLAMA_PORT = '11435'` in PowerShell, then start Opensky from that same session.
 
 Overrides change the client port only. Use trusted local services. Loopback keeps traffic on this computer, but other programs on it could impersonate a service. Opensky rejects redirects and requires Studio’s restricted MiniCPM build. That server uses temporary media files. An interrupted process can leave files behind. [Read the privacy notes](../SECURITY.md) before sharing a sensitive window.
 

@@ -65,7 +65,8 @@ Four ways in. All of them end with a model already chosen. People can press back
 | Person | Opensky | Screen |
 | --- | --- | --- |
 | Chooses it | Checks memory and storage before offering anything | `local` |
-| Presses **Download** | Shows real progress and lets setup continue | `local-getting` |
+| Presses **Download** | Shows real progress, **Cancel** and **Continue while it downloads**. Cancel also works during verification | `local-getting` |
+| Presses **Cancel** | Keeps the downloaded bytes for **Resume**. Only finished, verified files reduce the space required | `local-stopped` |
 | Loses the connection | Keeps what’s there. **Resume** | `local-stopped` |
 | Has too little storage | Says how much to free. **Check again** | `local-space` |
 
@@ -88,7 +89,7 @@ If the computer can’t encrypt, Opensky doesn’t save the key. It says it will
 | --- | --- | --- |
 | Chooses it | Asks for an address, and a key if there is one | `server` |
 | Presses **Connect** | Lists the models, sends each likely one a small test picture, and grays out those that can’t see | `server-done` |
-| Has a model that isn’t listed, or none that can see | Offers a field for its name and tests that one | `server-done`, `server-name` |
+| Has a model that isn’t listed, a server that rejects listing or no listed model that can see | Offers a field for its name and tests that one. A rejected key or an unreachable server still shows the error. | `server-done`, `server-name` |
 | Changes the address, key or name after a test starts | Forgets that test. **Connect** tests what’s typed now | `server` |
 | Names a model that answers with nothing, an error or half a reply | Says it didn’t give a usable answer, and keeps the AI they had | `server-name` |
 | Uses an address without encryption | Allowed for home networks, with an amber note. Refused for addresses on the internet | `server-done` |
@@ -125,7 +126,9 @@ Three short tasks on the person’s own desktop, so they finish with something d
 | “How do I make text bigger?” | It can show you instead | `practice-2` |
 | “Put my screenshots in a folder” | It checks with you first | `practice-3`, `practice-3-done` |
 
-Each task can be skipped. If there are no screenshots on the desktop, task 3 makes a folder called “Practice” and asks before removing it. If a permission is off, the task stops to offer it, then carries on from the same place: `off-task`.
+Each task can be skipped. The bar announces the practice instructions. Tab moves from the last button in the bar to the practice heading, then Back, Skip and the command field again. Shift+Tab from the command field goes straight to Skip. After a task, Continue takes the place of Skip.
+
+If there are no screenshots on the desktop, task 3 makes a folder called “Practice” and asks before removing it. If a permission is off, the task stops to offer it, then carries on from the same place: `off-task`.
 
 ### 7. Ready
 
@@ -169,7 +172,7 @@ Stop works from every state and goes straight to Idle.
 | Paused | The person opens the bar or uses an input the task needs. On Mac and Windows a voice request can keep reading, pointing or pressing a verified button while they type elsewhere | **Carry on** or Stop, or they type or open the bar again | `bar-paused` |
 | Recording | They asked to record | Time’s up or Stop | `bar-recording` |
 | Done | It worked and there’s nothing to say | After 2 seconds | `bar-done` |
-| Reply | There’s an answer | They ask again or hide it | `bar-reply`, `bar-long` |
+| Reply | There’s an answer | They ask again or choose **Close** to clear the finished reply and hide the bar | `bar-reply`, `bar-long` |
 
 ### Asking first
 
@@ -183,6 +186,7 @@ Stop works from every state and goes straight to Idle.
 | Pay, order or book | Yes, and not by voice | The amount first, then who and from what | `ask-pay` |
 | Record the screen | Yes | How long, and that there’s no sound | `ask-record` |
 | Type words for someone else to read | Yes, or always with “Every click and keystroke” | The exact words and where | `ask-type` |
+| Replace a named field or click a control in the separate browser | Always, by hand | Site and field with the replacement text, or site and control with a local preview. Cancel keeps the page unchanged. A changed target returns to the bar. | `ask-type`, `ask-click`, `bar-reply` |
 
 | Answer | Then | Screen |
 | --- | --- | --- |
@@ -235,7 +239,7 @@ Settings opens inside the bar, one page at a time. The × on every page closes i
 | --- | --- | --- |
 | Settings | Eight rows, each with its current value | `settings`, `win-settings` |
 | Your AI | The account, the model, speed on ChatGPT plans, live conversation where it exists | `settings-ai`, `settings-ai-google` |
-| Switch AI | The same four ways as setup. The old one stays until the new one works | `settings-switch` |
+| Switch AI | Offers the four setup options. If an OpenRouter environment key is available, choosing its row checks the key before switching. The old AI stays connected until the new one works | `settings-switch` |
 | Voice | On or off, language, listen when opened. With ChatGPT, whether speech becomes text on this computer. With any other AI, one line says who hears you | `settings-voice`, `settings-voice-chatgpt`, `settings-voice-google` |
 | Language | Automatic, recent ones, search | `settings-language` |
 | Ask before | Only when it matters, every click and keystroke, never | `settings-ask`, `settings-ask-never` |
@@ -258,7 +262,7 @@ Each of these says what happened, what still works and the next step. None of th
 | The plan’s limit was reached | **Use another AI** | `off-limit` |
 | ChatGPT signed them out | **Sign in** | `off-signed-out` |
 | Their server stopped answering | **Try again** or **Use another AI** | `off-server` |
-| A click changed nothing | Stops rather than click twice. **Look again** | `off-unsure` |
+| Opensky couldn’t confirm a click | Stops to avoid a second click. **Look again** | `off-unsure` |
 | Windows protects the window | They do one step, then **Carry on** | `off-protected` |
 
 After any of these, the original request is kept, so nobody has to say it again.

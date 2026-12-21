@@ -1,15 +1,20 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { readFileSync } = require("node:fs");
 const { createRequire } = require("node:module");
-const { compileFunction } = require("node:vm");
+const { compileFunction, runInNewContext } = require("node:vm");
 const { EventEmitter } = require("node:events");
+const { credentials, modelSettings } = require("../app/providers");
 
 // Run the real connection and settings handlers with a fake key store, disk
 // and provider. Each key check completes when the test chooses.
-function session(initial = {}) {
+function session(initial = {}, env = {}, disk = {}) {
   const handlers = {};
   const checks = [];
+  const catalogs = [];
   const writes = [];
   const ipcMain = new EventEmitter();
   ipcMain.handle = (name, fn) => (handlers[name] = fn);
@@ -25,31 +30,56 @@ function session(initial = {}) {
       },
     },
     "./native": {},
+    "./setup-window": {},
+    "./presence": {},
+    "./controls/review": { reviewing: () => false },
+    "./codex": {
+      Server: class {
+        account() {
+          return true;
+        }
+        request(method) {
+          assert.equal(method, "model/list");
+          const catalog = Promise.withResolvers();
+          catalogs.push(catalog);
+          return catalog.promise;
+        }
+        close() {}
+      },
+    },
     "./updates": { Updates: class {} },
     "./controls/platform": { platformAccess: () => ({ close() {} }) },
     "./connections": {
-      checkKey() {
+      checkKey(...args) {
         const check = Promise.withResolvers();
+        check.args = args;
         checks.push(check);
         return check.promise;
       },
     },
-    "node:fs": { writeFileSync: (_, data) => writes.push(JSON.parse(data)) },
+    "node:fs": disk.fs || {
+      openSync: () => 1,
+      writeFileSync: (_, data) => writes.push(JSON.parse(data)),
+      closeSync() {},
+      renameSync() {},
+    },
   };
   const filename = require.resolve("../app/main");
   const load = createRequire(filename);
   const boot = compileFunction(
     readFileSync(filename, "utf8") +
-      `\nconfig = { provider: "chatgpt", ...initial };
+      `\nconfigPath = file;
+      config = { provider: "chatgpt", ...initial };
       setup = { owns: () => true, send() {}, ended() {}, stopTrial() {} };
       settings = () => ({ provider: provider(), model: config.models?.[provider()] });`,
-    ["require", "process", "initial"],
+    ["require", "process", "initial", "file"],
     { filename },
   );
   boot(
     (name) => mocks[name] ?? load(name),
-    { platform: "win32", env: {}, argv: [] },
+    { platform: "win32", env: { ...env }, argv: [] },
     initial,
+    disk.file,
   );
   const invoke = (name, ...args) => handlers[name]({}, ...args);
   const connect = (model) =>
@@ -58,8 +88,162 @@ function session(initial = {}) {
       model,
       key: "synthetic-" + model,
     });
-  return { checks, writes, invoke, connect };
+  return { checks, writes, invoke, connect, catalogs };
 }
+
+test("a ChatGPT model change requires a current, available vision model", async () => {
+  const { invoke, writes, catalogs } = session({
+    provider: "chatgpt",
+    models: { chatgpt: "current" },
+  });
+  const choose = (model) => invoke("connect", { connection: "chatgpt", model });
+  const data = [
+    { model: "hidden", hidden: true, inputModalities: ["image"] },
+    { model: "text", inputModalities: ["text"] },
+    { model: "available", inputModalities: ["image"] },
+  ];
+  for (const id of ["missing", "hidden", "text"]) {
+    const pending = choose(id);
+    await Promise.resolve();
+    catalogs.shift()?.resolve({ data });
+    await assert.rejects(pending, /available ChatGPT vision model/);
+    assert.equal(writes.length, 0);
+  }
+  const pending = choose("available");
+  await Promise.resolve();
+  catalogs.shift().resolve({ data });
+  assert.equal((await pending).model, "available");
+  const late = choose("current");
+  await Promise.resolve();
+  await invoke("connect", { connection: "here", model: "qwen3-vl-2b" });
+  catalogs
+    .shift()
+    .resolve({ data: [{ model: "current", inputModalities: ["image"] }] });
+  assert.equal(await late, null);
+  assert.deepEqual(
+    writes.map((w) => w.provider),
+    ["chatgpt", "here"],
+  );
+});
+
+test("a partial settings write or failed replacement preserves the saved preferences", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opensky-preferences-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "preferences.json");
+  const initial = { shortcut: "Control+Space", reviewMode: "all" };
+  const original = JSON.stringify(initial);
+  fs.writeFileSync(file, original, { mode: 0o600 });
+  let failure = "write";
+  const disk = {
+    file,
+    fs: {
+      ...fs,
+      writeFileSync(target, data, options) {
+        if (failure === "write") {
+          fs.writeFileSync(target, data.slice(0, 4), options);
+          throw Error("Disk full");
+        }
+        fs.writeFileSync(target, data, options);
+      },
+      renameSync(from, to) {
+        if (failure === "rename") throw Error("File in use");
+        fs.renameSync(from, to);
+      },
+    },
+  };
+  const { invoke } = session(initial, {}, disk);
+  for (failure of ["write", "rename"]) {
+    await assert.rejects(
+      async () => invoke("set", "reviewMode", "matters"),
+      /Disk full|File in use/,
+    );
+    assert.equal(readFileSync(file, "utf8"), original);
+    assert.deepEqual(fs.readdirSync(dir), ["preferences.json"]);
+  }
+  failure = "";
+  await invoke("set", "voice", false);
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(saved.reviewMode, "all");
+  assert.equal(saved.shortcut, initial.shortcut);
+  assert.equal(saved.voice, false);
+  if (process.platform !== "win32")
+    assert.equal(fs.statSync(file).mode & 0o077, 0);
+  assert.deepEqual(fs.readdirSync(dir), ["preferences.json"]);
+});
+
+test("Switch AI can check an inactive OpenRouter environment key without exposing it", async () => {
+  const env = { OPENROUTER_API_KEY: "sk-or-synthetic" };
+  const initial = {
+    provider: "chatgpt",
+    models: { openrouter: "test/vision" },
+  };
+  const { checks, writes, invoke } = session(initial, env);
+  const payloads = [];
+  const panel = { addEventListener() {}, querySelector() {}, append() {} };
+  const ui = {
+    panel,
+    window: panel,
+    $: () => panel,
+    fail: assert.fail,
+    h() {},
+    tip() {},
+    reason: (e) => e.message,
+    tr: (s, args) => s.replace("{variable}", args?.variable),
+    opens: (title, detail, onclick) => ({ title, detail, onclick }),
+    prefs: {
+      ...initial,
+      models: modelSettings(initial, env),
+      credentials: credentials(initial, {}),
+    },
+    sky: {
+      invoke(name, payload) {
+        if (name === "settings") return new Promise(() => {});
+        payloads.push(JSON.parse(JSON.stringify(payload)));
+        return invoke(name, payload);
+      },
+    },
+  };
+  const row = runInNewContext(
+    readFileSync(require.resolve("../app/settings"), "utf8") +
+      `\npage = "switch";
+      applyPrefs = (saved) => Object.assign(prefs, saved);
+      go = (next) => page = next;
+      () => pages.switch().find((entry) => entry?.title === "OpenRouter");`,
+    ui,
+  );
+  assert.equal(row(), undefined);
+  ui.prefs.credentials = credentials(initial, env);
+  const router = row();
+  assert.equal(router?.detail, "Key from OPENROUTER_API_KEY");
+  assert.equal(checks.length, 0);
+  const failed = router.onclick();
+  assert.ok(router.disabled);
+  assert.deepEqual(payloads, [
+    { connection: "openrouter", model: "test/vision" },
+  ]);
+  assert.deepEqual(checks[0].args, [
+    "openrouter",
+    "test/vision",
+    env.OPENROUTER_API_KEY,
+  ]);
+  checks[0].reject(Error("Refused"));
+  await failed;
+  assert.equal(router.disabled, false);
+  assert.deepEqual(writes, []);
+  assert.equal(ui.prefs.provider, "chatgpt");
+  const accepted = router.onclick();
+  checks[1].resolve();
+  await accepted;
+  assert.equal(writes[0].provider, "openrouter");
+  assert.equal(writes[0].routerSecret, undefined);
+  assert.equal(
+    JSON.stringify(ui.prefs).includes(env.OPENROUTER_API_KEY),
+    false,
+  );
+  assert.equal(row(), undefined);
+  ui.prefs.provider = "routerlive";
+  assert.equal(row(), undefined);
+});
 
 test("an earlier check cannot undo a newer model, key or setup progress", async () => {
   const { checks, writes, invoke, connect } = session();

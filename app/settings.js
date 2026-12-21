@@ -325,6 +325,26 @@ const pages = {
   },
   switch() {
     const setup = (step) => () => sky.invoke("openSetup", step).catch(fail);
+    const variable = prefs.credentials.openrouter?.env;
+    const router =
+      variable &&
+      !["openrouter", "routerlive"].includes(prefs.provider) &&
+      opens(
+        "OpenRouter",
+        tr("Key from {variable}", { variable }),
+        quietly(async () => {
+          router.disabled = true;
+          try {
+            if (
+              (await connect("openrouter", prefs.models.openrouter)) &&
+              page === "switch"
+            )
+              go("ai");
+          } finally {
+            router.disabled = false;
+          }
+        }),
+      );
     return [
       opens("ChatGPT", tr("Uses the plan you already have"), setup("chatgpt")),
       opens(
@@ -332,6 +352,7 @@ const pages = {
         tr("Private and free. One 1.9 GB download."),
         setup("local"),
       ),
+      router,
       opens(
         tr("API key"),
         tr("OpenAI, Google, OpenRouter, Vercel and more"),
@@ -484,7 +505,9 @@ const pages = {
       ];
     return [
       caps(prefs.shortcutKeys),
-      tip(tr("Opens and hides Opensky from any app.")),
+      prefs.shortcutKeys.length
+        ? tip(tr("Opens and hides Opensky from any app."))
+        : tip(tr("Not set"), "warn"),
       two(btn("sec", tr("Change"), () => recordShortcut())),
     ];
   },
@@ -746,6 +769,13 @@ function keyOf({ code }) {
     Tab: "Tab",
   }[code];
 }
+function shortcutHint(retry = false) {
+  if (prefs.platform !== "darwin")
+    return tr("Use Ctrl or Alt with another key.");
+  return retry
+    ? tr("Hold Control, Option or Command and press another key with it.")
+    : tr("Use Control, Option or Command with another key.");
+}
 async function onShortcutKey(event) {
   event.preventDefault();
   event.stopPropagation();
@@ -761,7 +791,7 @@ async function onShortcutKey(event) {
   stopRecording("change");
   const result = await sky
     .invoke("shortcut", "change", [...held, key].join("+"))
-    .catch(() => ({ error: "unsuitable" }));
+    .catch(() => ({ error: "unsaved" }));
   if (!result?.error) return go("shortcut");
   const owner =
     result.owner === "input"
@@ -769,22 +799,24 @@ async function onShortcutKey(event) {
       : result.owner === "system" || !result.owner
         ? ""
         : result.owner;
+  let warning;
+  if (result.error === "unsuitable") warning = shortcutHint(true);
+  else if (result.error === "unsaved") warning = tr("That didn’t work");
+  else
+    warning = owner
+      ? tr("{app} already uses this one. Pick another.", { app: owner })
+      : tr("Another app already uses this one. Pick another.");
   draw1(
     "Shortcut",
     "shortcut",
-    result.keys?.length ? caps(result.keys) : caps([]),
-    tip(
-      result.error === "unsuitable"
-        ? tr("Hold Control, Option or Command and press another key with it.")
-        : owner
-          ? tr("{app} already uses this one. Pick another.", { app: owner })
-          : tr("Another app already uses this one. Pick another."),
-      "warn",
-    ),
+    caps(result.keys || []),
+    tip(warning, "warn"),
     two(
       btn(
         "sec",
-        tr("Keep {keys}", { keys: prefs.shortcutKeys.join(" ") }),
+        prefs.shortcutKeys.length
+          ? tr("Keep {keys}", { keys: prefs.shortcutKeys.join(" ") })
+          : tr("Cancel"),
         () => go("shortcut"),
       ),
       btn("pri", tr("Try again"), () => recordShortcut()),
@@ -809,13 +841,7 @@ async function recordShortcut() {
     "Shortcut",
     "shortcut",
     box,
-    tip(
-      tr(
-        prefs.platform === "darwin"
-          ? "Use Control, Option or Command with another key."
-          : "Use Ctrl or Alt with another key.",
-      ),
-    ),
+    tip(shortcutHint()),
     two(btn("sec", tr("Cancel"), () => go("shortcut"))),
   );
   window.addEventListener("keydown", onShortcutKey, true);
@@ -853,10 +879,22 @@ function go(next) {
   if (back === from) positions.set(from, settings.scrollTop);
   page = next;
   draw1(title, back, pages[next]());
-  const opener = settings.querySelector(`[data-page="${from}"]`);
-  settings.scrollTop = opener ? (positions.get(next) ?? 0) : 0;
+  // Fit the page with or without the command bar before scrollTop is clamped.
   refresh();
-  if (opener) return opener.focus();
+  const opener = settings.querySelector(`[data-page="${from}"]`);
+  if (opener) {
+    opener.focus({ preventScroll: true });
+    // scrollIntoView can move the whole document while the native window
+    // is growing. Only scroll Settings, keeping the row in the visible area.
+    const view = settings.getBoundingClientRect();
+    const row = opener.getBoundingClientRect();
+    const first = Math.ceil(settings.scrollTop + row.bottom - view.bottom);
+    const last = Math.floor(settings.scrollTop + row.top - view.top);
+    const saved = positions.get(next) ?? 0;
+    settings.scrollTop = Math.min(last, Math.max(first, saved));
+    return;
+  }
+  settings.scrollTop = 0;
   // Start at the search field or the title, so Tab reaches the controls next.
   if (next !== "main")
     settings.querySelector("input.find, [role=heading]").focus();

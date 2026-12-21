@@ -17,7 +17,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - run: node scripts/check-lockfile.js
+      - run: npm ci --ignore-scripts
       - run: npm run check
       - run: xvfb-run -a npm run smoke
       - name: Package AppImage and portable archive

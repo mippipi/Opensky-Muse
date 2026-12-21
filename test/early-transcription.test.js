@@ -5,6 +5,7 @@ const { endpoint } = require("../app/local-services");
 const LocalVision = require("../app/local-vision");
 const { Vercel, CustomGateway } = require("../app/vercel");
 const { OpenRouter } = require("../app/openrouter");
+const { DeepSeek } = require("../app/deepseek");
 const { complete } = require("../app/complete");
 const { LocalCommands } = require("../app/commands");
 
@@ -187,12 +188,12 @@ for (const Client of [LocalVision, Vercel, CustomGateway]) {
       assert.deepEqual(heard, []);
       input(20, true);
       assert(signals[0].aborted);
-      input(44);
+      input(59);
       await tick();
       assert.deepEqual(log, []);
       input(1);
       await tick();
-      assert.deepEqual(log, ["bar hidden", "Transcribing locally…"]);
+      assert.deepEqual(log, ["Transcribing locally…"]);
       assert.deepEqual(heard, [words]);
       assert.deepEqual(actions, []);
       assert.deepEqual(errors, []);
@@ -215,6 +216,20 @@ for (const Client of [LocalVision, Vercel, CustomGateway]) {
     assert.deepEqual(errors, []);
   });
 }
+
+test("a stopped caller never starts or keeps a local transcription", async () => {
+  const { Speech } = require("../app/speech");
+  const speech = new Speech();
+  speech.useLocalTranscription(() => assert.fail("Unexpected transcription"));
+  const signal = AbortSignal.abort();
+  const controller = new AbortController();
+  const result = Promise.resolve("Scroll down");
+  for (const pending of [undefined, { controller, result }])
+    await assert.rejects(speech.transcript("audio", signal, pending), {
+      name: "AbortError",
+    });
+  assert.equal(controller.signal.aborted, true);
+});
 
 test("a command runs as soon as a slow transcript arrives", async () => {
   const late = Promise.withResolvers();
@@ -244,7 +259,29 @@ test("a slow transcript never runs a command while the speaker goes on", async (
   assert.deepEqual(actions, []);
 });
 
-test("a short noise in a pause neither ends nor prolongs it", async () => {
+test("a short voice onset at the end of a pause can continue after a quiet block", async () => {
+  for (const onset of [1, 2, 3]) {
+    const { client, input, signals } = setup(LocalVision, (n) =>
+      n === 1 ? "Type the words" : "Type the words sample text",
+    );
+    const heard = [];
+    client.workflow = async (text) => void heard.push(text);
+    input(60 - onset);
+    await tick();
+    input(onset, true);
+    input(1);
+    await tick();
+    assert.deepEqual(heard, []);
+    input(10, true);
+    input(60);
+    await tick();
+    assert(signals[0].aborted);
+    assert.deepEqual(heard, ["Type the words sample text"]);
+    client.close();
+  }
+});
+
+test("a short noise in the middle of a pause neither ends nor prolongs it", async () => {
   const { client, input, signals } = setup(LocalVision, (n) =>
     n === 1 ? "Scroll" : "Scroll up",
   );
@@ -253,7 +290,7 @@ test("a short noise in a pause neither ends nor prolongs it", async () => {
   input(30);
   await tick();
   input(2, true);
-  input(12);
+  input(27);
   await tick();
   assert.deepEqual(heard, []);
   input(1);
@@ -301,6 +338,36 @@ test("only a whole command that can’t go on skips the longer wait", () => {
     action: "scroll",
     dy: 200,
   });
+});
+
+test("Spanish scroll transcripts from Whisper stay local only for whole commands", async () => {
+  for (const verb of ["desplazate", "desplásate"]) {
+    for (const [direction, dy] of [
+      ["abajo", 600],
+      ["arriba", -600],
+    ]) {
+      const text = verb + " hacia " + direction;
+      for (const language of ["es", "auto"]) {
+        const { client, input, signals, actions, errors } = setup(
+          DeepSeek,
+          () => text + ".",
+        );
+        client.language = language;
+        input(13);
+        await tick();
+        assert.deepEqual(errors, []);
+        assert.equal(signals.length, 1);
+        assert.deepEqual(actions, [{ action: "scroll", dy }], text);
+        assert.equal(client.shortcuts.peek("No " + text, language), undefined);
+        assert.equal(
+          client.shortcuts.peek(text + " y haz clic", language),
+          undefined,
+        );
+        assert.equal(client.shortcuts.peek(text, "fr"), undefined);
+        client.close();
+      }
+    }
+  }
 });
 
 test("a Simplified Whisper transcript stays local with Traditional Chinese selected", async () => {
