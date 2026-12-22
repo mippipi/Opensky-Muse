@@ -13,6 +13,7 @@ const options = {
   mcpBridgeEnabled: flag,
   mcpBridgeActionsEnabled: flag,
   mcpBridgePrivilegedEnabled: flag,
+  oneWindow: flag,
   automaticUpdates: flag,
   openBarAtLaunch: flag,
   reviewMode: (value) => ["matters", "all", "never"].includes(value),
