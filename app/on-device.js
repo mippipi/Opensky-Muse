@@ -11,8 +11,8 @@ const program = (platform) =>
 // The Windows build uses Vulkan for the graphics card. Its loader ships
 // beside the server, so a PC with no Vulkan driver can still start it and
 // fall back to the processor instead of failing to load at all.
-const files = (platform) =>
-  platform === "win32"
+const files = (platform, arch) =>
+  platform === "win32" && arch !== "arm64"
     ? [program(platform), "vulkan-1.dll", "LICENSE"]
     : [program(platform), "LICENSE"];
 const source =

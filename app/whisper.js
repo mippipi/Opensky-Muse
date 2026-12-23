@@ -14,16 +14,17 @@ const { wave } = require("./speech");
 const model = "ggml-base-q5_1.bin";
 const modelDigest =
   "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898";
-function programs(platform) {
-  return platform === "win32"
-    ? ["whisper-server.exe", "whisper-server-compat.exe"]
-    : ["whisper-server"];
+function programs(platform, arch = process.arch) {
+  if (platform !== "win32") return ["whisper-server"];
+  return arch === "arm64"
+    ? ["whisper-server.exe"]
+    : ["whisper-server.exe", "whisper-server-compat.exe"];
 }
-const files = (platform) => [
-  ...programs(platform),
-  // The Windows build uses Vulkan; its loader ships beside the server so
-  // a PC with no Vulkan driver can still start it on the processor.
-  ...(platform === "win32" ? ["vulkan-1.dll"] : []),
+const files = (platform, arch) => [
+  ...programs(platform, arch),
+  // The Windows x64 build uses Vulkan; its loader ships beside the server
+  // so a PC with no Vulkan driver can still start it on the processor.
+  ...(platform === "win32" && arch !== "arm64" ? ["vulkan-1.dll"] : []),
   model,
   "LICENSE",
 ];
@@ -47,13 +48,14 @@ class PackagedServer {
     dir,
     {
       platform = process.platform,
-      list = programs(platform),
+      arch = process.arch,
+      list = programs(platform, arch),
       spawn = childProcess.spawn,
       request = fetch,
       timeout = 60000,
     } = {},
   ) {
-    Object.assign(this, { dir, platform, spawn, request, timeout });
+    Object.assign(this, { dir, platform, arch, spawn, request, timeout });
     this.programs = list;
   }
   // The folder it runs in.
@@ -171,7 +173,7 @@ class WhisperServer extends PackagedServer {
     this.gpu = false;
   }
   available() {
-    return files(this.platform).every((name) =>
+    return files(this.platform, this.arch).every((name) =>
       existsSync(join(this.dir, name)),
     );
   }
@@ -195,6 +197,7 @@ class WhisperServer extends PackagedServer {
       "silence.wav",
     );
     form.append("response_format", "json");
+    const started = performance.now();
     const res = await this.request(url + "/inference", {
       ...options,
       method: "POST",
@@ -202,6 +205,7 @@ class WhisperServer extends PackagedServer {
     });
     if (!res.ok) throw Error("Whisper returned " + res.status + ".");
     await res.arrayBuffer();
+    this.inferenceMs = performance.now() - started;
   }
 }
 module.exports = {

@@ -145,7 +145,7 @@ jobs:
           $notes = @"
           Opensky Muse fork $version (based on Opensky $upstream).
 
-          - Upstream Opensky 0.9.9 merged in: desktop action outcomes are verified before reporting success, sharing can be restricted to one window, local workflow learning, Windows waits for focus before acting on an extended desktop, a local server tests only the selected model, and assorted CLI and stability fixes.
+          - Upstream Opensky 0.9.10 merged in: far fewer mistaken pauses, multi-screen work follows the window in use (a shared screen can also be pinned), noisy rooms no longer end requests or stop work on door sounds and coughs, focus returns to the original app after clicking the bar, corrections like "no, the green one" apply without restarting, Windows reads buttons with a ready-made helper instead of PowerShell so antivirus software is less likely to block it, plus scroll recognition on pale and dark pages and fresher screen pictures.
           - Muse MCP bridge (status / observe / point / act / stop) with click/type and privileged actions behind default-off settings switches; bridge observation, pointing and actions follow the chosen shared screen.
           - Japanese direct voice commands, GPU speech recognition (Whisper base model; larger models were tried and made no practical difference, so the fork stays on the original small model) and GPU on-device model (Vulkan), each with processor fallback.
           - Overlays stay inside the work area (the taskbar is never covered) and are cleared when actions finish, stop or fail. The bar-at-launch setting controls whether the bar opens at startup.
@@ -154,7 +154,7 @@ jobs:
           - UNSIGNED build: Windows SmartScreen / Smart App Control may warn or block it.
 
           日本語:
-          - 公式Opensky 0.9.9を取り込みました。デスクトップ操作の結果を成功と報告する前に検証、共有を1つのウィンドウに限定可能、ローカルでのワークフロー学習、拡張デスクトップでWindowsのフォーカスを待ってから操作、ローカルサーバーは選択したモデルだけをテスト、その他CLIと安定性の修正を含みます。
+          - 公式Opensky 0.9.10を取り込みました。誤って一時停止する頻度が大幅に減少、複数画面では操作中のウィンドウがある画面で作業（共有画面の固定も可能）、ファンやうなり音で依頼が終わらなくなる／ドアの音や咳で作業が止まる問題を修正、バーをクリックした後の入力先が元のアプリに戻るよう修正、「違う、緑の方」といった訂正が最初からやり直しにならず反映、Windowsのボタン読み取りはPowerShellではなく専用ヘルパーになりアンチウイルスに止められにくく、その他淡い・暗いページでのスクロール認識や画面画像の最新化を修正しています。
           - Muse MCPブリッジ（status / observe / point / act / stop）。クリック・入力と特権操作は既定オフの設定スイッチの内側にあり、ブリッジの観測・指差し・操作は選択した共有画面に追従します。
           - 日本語の直接音声コマンド、GPU音声認識（Whisper baseモデル。大型化しても実用上の差がなかったため最初の小さなモデルを維持）とGPUオンデバイスモデル（Vulkan）。いずれもCPUフォールバック付きです。
           - オーバーレイは作業領域内に留まり（タスクバーを覆いません）、操作の終了・停止・失敗時に消えます。起動時にバーを開くかどうかは設定で選べます。

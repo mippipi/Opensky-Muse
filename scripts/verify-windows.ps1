@@ -58,6 +58,7 @@ foreach ($name in @(
   'resources\whisper\vulkan-1.dll',
   'resources\llama\llama-server.exe',
   'resources\llama\vulkan-1.dll',
+  'resources\controls\opensky-controls.exe',
   'resources\app.asar.unpacked\node_modules\@koromix\koffi-win32-x64\win32_x64\koffi.node'
 )) {
   $required[(Join-Path $root $name)] = $true

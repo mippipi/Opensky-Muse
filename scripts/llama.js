@@ -2,8 +2,13 @@
 // download the model itself when they choose it, so it isn't in the installer.
 const fs = require("node:fs");
 const path = require("node:path");
-const { compile, folder, os, platform } = require("./native-build");
-const { program } = require("../app/on-device");
+const {
+  compile,
+  folder,
+  os,
+  platform,
+  serverBuilds,
+} = require("./native-build");
 
 const source = {
   url: "https://github.com/ggml-org/llama.cpp",
@@ -33,15 +38,11 @@ else
         ...off.map((name) => "-D" + name + "=OFF"),
         "-DLLAMA_BUILD_TOOLS=ON",
         "-DLLAMA_BUILD_SERVER=ON",
-        // Windows gets Vulkan so the model can use the graphics card;
-        // macOS already builds Metal in native-build.js. Building needs
-        // the Vulkan SDK (headers, glslc) on Windows.
-        ...(platform === "win32" ? ["-DGGML_AVX2=ON", "-DGGML_VULKAN=ON"] : []),
       ],
-      builds: { [program(platform)]: [] },
+      builds: serverBuilds("llama-server"),
       output: folder("llama"),
     });
-    if (platform === "win32") {
+    if (platform === "win32" && process.arch !== "arm64") {
       // Ship the Vulkan loader beside the server. Without it, a PC with
       // no Vulkan driver could not start the server at all, even to fall
       // back to the processor.

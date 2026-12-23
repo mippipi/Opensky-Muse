@@ -5,7 +5,14 @@ const path = require("node:path");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { model, modelDigest } = require("../app/whisper");
-const { compile, folder, digest, os, platform } = require("./native-build");
+const {
+  compile,
+  folder,
+  digest,
+  os,
+  platform,
+  serverBuilds,
+} = require("./native-build");
 
 const source = {
   url: "https://github.com/ggml-org/whisper.cpp",
@@ -18,28 +25,6 @@ const weights = {
     model,
   sha256: modelDigest,
 };
-const builds =
-  platform === "win32"
-    ? {
-        // Vulkan lets speech recognition use the graphics card, like the
-        // model server. The loader ships beside it (see below), and
-        // Opensky retries with --no-gpu if the card cannot be used.
-        "whisper-server.exe": ["-DGGML_AVX2=ON", "-DGGML_VULKAN=ON"],
-        // Some Celeron and Pentium PCs have no AVX. Opensky switches to this
-        // copy if the first one stops on an unsupported instruction. It stays
-        // processor-only: those PCs rarely have a usable graphics card, and
-        // the Vulkan shader build path overflows Windows path limits under
-        // this longer program name.
-        "whisper-server-compat.exe": [
-          "-DGGML_AVX=OFF",
-          "-DGGML_AVX2=OFF",
-          "-DGGML_BMI2=OFF",
-          "-DGGML_FMA=OFF",
-          "-DGGML_F16C=OFF",
-        ],
-      }
-    : { "whisper-server": [] };
-
 async function requestModel() {
   // Shared build runners can hit the model host's rate limit. Never shorten
   // a requested wait to fit the build budget or switch to another source.
@@ -91,10 +76,10 @@ async function main() {
     source,
     target: "whisper-server",
     flags: ["-DWHISPER_BUILD_IS_DEV=OFF", "-DWHISPER_BUILD_TESTS=OFF"],
-    builds,
+    builds: serverBuilds("whisper-server"),
     output,
   });
-  if (platform === "win32") {
+  if (platform === "win32" && process.arch !== "arm64") {
     // Ship the Vulkan loader beside the server, as scripts/llama.js does.
     // Without it, a PC with no Vulkan driver could not start the server
     // at all, even to fall back to the processor with --no-gpu.
