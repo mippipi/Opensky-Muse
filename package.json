@@ -1,9 +1,9 @@
 {
   "name": "opensky",
   "productName": "Opensky",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "private": true,
-  "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.10",
+  "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.12",
   "author": "Saad Kamal and Opensky contributors",
   "main": "app/main.js",
   "scripts": {

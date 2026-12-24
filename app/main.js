@@ -46,6 +46,7 @@ const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
+const { setDefaultAutoSelectFamilyAttemptTimeout } = require("node:net");
 const {
   languageCatalog,
   languageCode,
@@ -132,7 +133,7 @@ const {
   trueFocus,
   watchActiveWindow,
 } = require("./visibility");
-const { Pointer, Unseen, gridPoint } = require("./pointer");
+const { Pointer, Unseen, gridPoint, wheelRest } = require("./pointer");
 const {
   overlayMark,
   raiseOverlay,
@@ -165,12 +166,14 @@ const {
   approve,
   patchMatches,
   leftText,
+  movement,
   reviewing,
   reviewCount,
 } = require("./controls/review");
 const { paste } = require("./paste");
 const { createShare, WorkScreen } = require("./share");
 const { Login, LOGIN_FLAG } = require("./login");
+const { trustSystem } = require("./certificates");
 const {
   pointerMode,
   movedDuringAction,
@@ -179,6 +182,8 @@ const {
   typeWindowsText,
   macText,
 } = require("./input-guard");
+const { idleSince } = require("./idle");
+const { x11Idle } = require("./x11-idle");
 const { language, translate } = require("./i18n");
 const {
   McpBridge,
@@ -188,6 +193,10 @@ const {
   generateToken,
 } = require("./mcp-bridge");
 const crypto = require("node:crypto");
+// By default, each address of a server gets a quarter of a second to answer. On
+// a slow or busy line none of them makes it, and every download and request
+// fails, however often someone tries.
+setDefaultAutoSelectFamilyAttemptTimeout(1000);
 let locale = "en";
 const tr = (text, values) => translate(locale, text, values);
 let visibility;
@@ -557,6 +566,21 @@ const guard = new Guard({
     const frame = topFrame();
     return frame === undefined ? sharedArea() : frame;
   },
+  // GNOME can't count clicks, but it tells when somebody else presses a key or
+  // a button, and that ends the request. A click elsewhere moves the mouse too.
+  // X11 tells how long ago anyone used either of them. Hyprland doesn't.
+  untouched: async (since) => {
+    if (driver.x11) return unusedSince(since, guard.signal);
+    if (!driver.gnome) return false;
+    sawPointer(await cursor());
+    return !driver.typing() && mouseMoved < since;
+  },
+  // Whether they surely pressed something since, and didn't just move the mouse.
+  pressed: async (since) => {
+    if (!driver.x11 || !parked) return false;
+    const quiet = await unusedSince(since, guard.signal, { patient: false });
+    return quiet === false && samePlace(await cursor(), parked);
+  },
   bounds: () => {
     if (
       compositor ||
@@ -639,6 +663,7 @@ const guard = new Guard({
   reviewMode,
   patchMatches,
   leftText,
+  movement,
 });
 function reviewMode() {
   return reviewLevel(config);
@@ -959,6 +984,7 @@ const updates = new Updates({
       });
     });
   },
+  renamed: (file) => login.repair(file),
   // An update is waiting, or was taken back.
   offered: () => {
     presence?.refresh();
@@ -2189,22 +2215,22 @@ function listeningTip() {
     ? tr("Opensky · Sharing screen and microphone")
     : tr("Opensky · Listening");
 }
+// Ran without the AI.
+const ranHere = (request) =>
+  !!request && (request.number !== undefined || isWorkflow(request.text));
 function finish(message, kind = "done") {
   clearThinkingBar();
   if (guard.unverified || guard.unverifiedClick) {
     kind = "notice";
     // It held the rest back, because the keys would have gone somewhere else.
-    const local =
-      lesson ||
-      request === null ||
-      (!request && voice) ||
-      (request && (request.number !== undefined || isWorkflow(request.text)));
-    if (local) request = null;
+    const here =
+      lesson || request === null || (!request && voice) || ranHere(request);
+    if (here) request = null;
     else if (request) request.inspect = true;
     message =
-      guard.lost && !local
+      guard.lost && !here
         ? paused(tr("Paused · The target changed. Ask again."))
-        : unsure(tr, guard.reason, !local);
+        : unsure(tr, guard.reason, !here);
   } else if (guard.unverifiedLaunch) {
     kind = "note";
     message = tr("Did that work?");
@@ -2262,6 +2288,15 @@ const tookMouse = (from, to) =>
 // When the person last moved the shared pointer, as far as we saw.
 let mouseMoved = -Infinity;
 let strayed;
+// Where the shared pointer was right after Opensky's last click.
+let parked = null;
+const samePlace = (a, b) => a.x === b.x && a.y === b.y;
+// On X11, whether nobody used the mouse or keyboard since then.
+const unusedSince = idleSince({
+  exact: x11Idle(),
+  seconds: () => powerMonitor.getSystemIdleTime(),
+  delay,
+});
 // Its next move counts from here. Opensky's own moves aren't the person's.
 function watchPointer(place) {
   strayed = watchMovement(config.pointerMode);
@@ -2668,7 +2703,8 @@ async function act(steps, localOnly = false, checkCapture, bridge = false) {
       bridge,
     );
     if (current === lesson && token === epoch) {
-      if (guard.unverified || guard.unverifiedClick) current.failed = true;
+      if (guard.unverified || guard.unverifiedClick || guard.skipped)
+        current.failed = true;
       else current.add(steps);
     }
     return result;
@@ -2695,7 +2731,26 @@ async function runBatch(
     const hiding = hideThinkingBar();
     if (hiding) await hiding;
     if (token !== epoch || reviewing()) throw Error("Cancelled");
-    return await execute(steps, localOnly, resolveStep, checkCapture, bridge);
+    const progress = { index: 0, result: "" };
+    try {
+      return await execute(
+        steps,
+        localOnly,
+        resolveStep,
+        checkCapture,
+        bridge,
+        progress,
+      );
+    } catch (error) {
+      // Only an AI that looks at the result can decide again.
+      const ai = !localOnly && !resolveStep && checkCapture;
+      const again = ai && token === epoch && !reviewing();
+      const ran = steps.slice(0, progress.index);
+      const said = again && (await guard.lookAgain(error, ran));
+      if (!said || token !== epoch) throw error;
+      // What it learned about the steps before still counts.
+      return [progress.result, said].filter(Boolean).join(" ");
+    }
   } finally {
     if (executing === token) executing = undefined;
   }
@@ -2782,6 +2837,7 @@ async function execute(
   resolveStep,
   checkCapture,
   bridge = false,
+  progress,
 ) {
   checkCapture?.();
   if (windowOnly.active) scopedBatch(steps);
@@ -2889,6 +2945,7 @@ async function execute(
     return true;
   };
   for (const [index, step] of steps.entries()) {
+    if (progress) Object.assign(progress, { index, result });
     await soundsClear(signal);
     away = background = physical = false;
     if (steering) watchPointer(last);
@@ -3012,7 +3069,8 @@ async function execute(
     if (windowOnly.active && a === "click" && !before.pressed)
       throw Error(unsupported);
     if (background && !before.pressed) throw Error(needsFocus);
-    let arrived = false;
+    let arrived = false,
+      still;
     // What the person does from here on isn't part of this step. `own` is what
     // Opensky is about to add to the counts. A Mac counts its shortcuts too.
     let hand;
@@ -3024,15 +3082,25 @@ async function execute(
             ? {
                 x: s.x ?? ((last.x - bounds.x) * 1000) / bounds.width,
                 y: s.y ?? ((last.y - bounds.y) * 1000) / bounds.height,
+                // The person's own, which can be in the pictures too.
+                mouse: ownPointer
+                  ? () => {
+                      const at = pointer.cursor();
+                      return {
+                        x: ((at.x - bounds.x) * 1000) / bounds.width,
+                        y: ((at.y - bounds.y) * 1000) / bounds.height,
+                      };
+                    }
+                  : undefined,
               }
             : null,
         own,
         window: frontNow(),
         there: a === "open" && alreadyThere(s.text),
-        // Whether keys follow. They must not go where the person just clicked.
+        // The next keys, if any. They must not go where the person just clicked.
         keys: steps
           .slice(index + 1)
-          .some(({ action }) => action === "type" || action === "press"),
+          .find(({ action }) => action === "type" || action === "press"),
       };
     };
     const clicking = async (place) => {
@@ -3043,6 +3111,7 @@ async function execute(
       // Windows tells that a button went down, not how often.
       starts({ clicks: mac ? double : 1 });
       await driver.click(place, a === "right_click" ? "right" : "left", double);
+      hand.at = performance.now();
       // Look once, so the next press counts by itself.
       driver.clicks?.();
     };
@@ -3057,8 +3126,14 @@ async function execute(
         settle: true,
         hand,
         target: before.target,
-        // Another window can get the keyboard while the page still moves.
-        checkTakeover: !ownPointer && a === "scroll" ? check : null,
+        // Another window can get the keyboard while the page still moves. So it
+        // can between a click and the text for it.
+        checkTakeover:
+          !ownPointer &&
+          (a === "scroll" || (a.includes("click") && hand.keys && still))
+            ? check
+            : null,
+        still,
       });
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
@@ -3159,7 +3234,12 @@ async function execute(
         return clicking(place);
       };
       if (p && pointerInput) {
-        await pointer.borrow(at, before.verify ?? check, send);
+        await pointer.borrow(
+          at,
+          before.verify ?? check,
+          send,
+          windows && a === "scroll" ? wheelRest : undefined,
+        );
         arrived = true;
       } else {
         await pointer.free(check);
@@ -3214,6 +3294,23 @@ async function execute(
           await check();
         }
         await clicking(last);
+        // Without a hand on the mouse meanwhile, that's where the click went.
+        // Then typing can follow into a box that was selected already.
+        const clicked = performance.now();
+        const there = await position();
+        parked = there;
+        arrived = !tookMouse(last, there);
+        still = async () => {
+          if (driver.x11 && (await unusedSince(clicked, signal))) return true;
+          const place = await position();
+          sawPointer(place);
+          if (mouseMoved >= clicked) return false;
+          // GNOME tells when somebody else presses a key, and that ends the
+          // request. Hyprland doesn't tell. On X11, only the mouse can have moved
+          // a little, or it was something else.
+          if (driver.gnome) return true;
+          return driver.x11 && samePlace(place, there) ? "used" : null;
+        };
       }
       if (a === "scroll") {
         await check();
@@ -3299,7 +3396,11 @@ async function execute(
     // A click or key can change focus. A wait, a move or a mark can't
     // authorize a different window to receive the next step.
     if (a.includes("click") || a === "press") returned = null;
-    if (a === "type") guard.wrote(s.text);
+    if (a === "type") {
+      guard.wrote(s.text);
+      // On X11, Opensky's own keys count as use too.
+      hand.at = performance.now();
+    }
     if (!localOnly) await delay(config.slow ? 250 : 55);
     await verify();
     if (
@@ -3388,6 +3489,15 @@ function connect() {
       await settled;
       check();
     };
+  }
+  // The AI can answer before its last click shows. Hide the bar as for any other
+  // picture, and look again.
+  async function lookLate(token) {
+    await hideThinkingBar();
+    if (token !== epoch || reviewing()) return;
+    prepare();
+    await settled;
+    if (token === epoch) await guard.late();
   }
   function offerStop(token) {
     if (token !== epoch || !visibility?.parked) return;
@@ -3491,16 +3601,26 @@ function connect() {
       if (token !== epoch) throw Error("Cancelled");
       return act(steps);
     },
-    // After doing something, a few words are enough. An answer stays open.
-    done: (message) =>
-      message.startsWith("Paused · ")
-        ? stop(message)
-        : finish(
-            tr(message),
-            acted && message.length <= 48 && !/[\n?]/.test(message)
-              ? "done"
-              : "reply",
-          ),
+    done: (message) => {
+      if (message.startsWith("Paused · ")) return stop(message);
+      // It ended without a word although a step is still missing.
+      if (guard.unfinished && /^done[.!]?$/i.test(message))
+        return stop("Paused · The target changed. Ask again.");
+      // After doing something, a few words are enough. An answer stays open.
+      const end = () =>
+        finish(
+          tr(message),
+          acted && message.length <= 48 && !/[\n?]/.test(message)
+            ? "done"
+            : "reply",
+        );
+      // A workflow stopped at the step it couldn't confirm. That stays so.
+      if (!guard.uncertain || lesson || ranHere(request)) return end();
+      const token = epoch;
+      return lookLate(token)
+        .catch(() => {})
+        .then(() => token === epoch && end());
+    },
     // A door or a cough isn't a request that went wrong.
     missed: (brief) =>
       finish(brief ? "" : tr("Didn’t catch that. Try again?"), "missed"),
@@ -4332,6 +4452,7 @@ else
       screenLocked = false;
     });
     startedAtLogin = login.launchedAtLogin();
+    if (!waylandOnly) login.repair();
     locale = language(app.getPreferredSystemLanguages()[0] || app.getLocale());
     configPath = path.join(app.getPath("userData"), "preferences.json");
     if (driver.gnome) {
@@ -4397,6 +4518,11 @@ else
         previous = undefined;
       });
     bar.on("focus", barFocused);
+    if (linux && !waylandOnly)
+      bar.on("show", () => {
+        position();
+        layout.appeared();
+      });
     // Dragged to another display, Windows sizes it again.
     if (windows) bar.on("moved", trimBar);
     bar.webContents.on("before-input-event", (_, input) => barTyped(input));
@@ -4412,6 +4538,8 @@ else
         if (!setup?.coach?.isFocused()) noteWindow();
       });
     if (!waylandOnly) {
+      // Before the first connection, while the windows load.
+      trustSystem();
       onDevice = new OnDevice({
         programs: packagedPrograms("llama"),
         folder: path.join(app.getPath("userData"), "models"),
