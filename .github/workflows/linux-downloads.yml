@@ -48,7 +48,7 @@ jobs:
   # servers can only be compiled on Windows.
   windows-servers:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +72,8 @@ jobs:
           "VULKAN_SDK=C:\VulkanSDK\$version" >> $env:GITHUB_ENV
           "C:\VulkanSDK\$version\Bin" >> $env:GITHUB_PATH
       - run: npm run servers
+      # Windows on ARM runs the x64 app with these. They can't start here.
+      - run: npm run servers:arm64
       - name: Transcribe a recording and load the vision server
         shell: bash
         run: |

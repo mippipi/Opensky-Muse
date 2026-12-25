@@ -145,7 +145,7 @@ jobs:
           $notes = @"
           Opensky Muse fork $version (based on Opensky $upstream).
 
-          - Upstream Opensky 0.9.11 and 0.9.12 merged in: when the screen changes mid-action Opensky looks again and re-decides instead of stopping with "The target changed", clicking and typing work on pages that keep moving (video, animation), text entry into web editors and terminals is verified better, far fewer "Did that work?" confirmations, connections and downloads cope better with slow or unstable lines, VPNs and antivirus software, and on Windows the doubled scroll amount, line breaks typed into Chrome and similar apps (Shift+Return) and shortcut-key recognition are fixed. Apple silicon Mac scrolling is fixed too.
+          - Upstream Opensky 0.9.13 and 0.9.14 merged in: other Codex tools no longer reach Opensky, stalled requests finish more often, repeated-action loops are broken, system proxy settings are honoured (local and unencrypted connections stay off the proxy), speech and the private AI run natively on Windows on ARM, GNOME screen sharing is read straight from PipeWire, and Gemini Live voice instructions look at the screen in more detail so small buttons are hit more often (43 of 48 in upstream testing, up from 32). Note: with your own Google key, Gemini Live image counts roughly double (upstream example $0.63 to $0.95 per hour); ChatGPT and OpenRouter routes are unaffected.
           - Muse MCP bridge (status / observe / point / act / stop) with click/type and privileged actions behind default-off settings switches; bridge observation, pointing and actions follow the chosen shared screen.
           - Japanese direct voice commands, GPU speech recognition (Whisper base model; larger models were tried and made no practical difference, so the fork stays on the original small model) and GPU on-device model (Vulkan), each with processor fallback.
           - Overlays stay inside the work area (the taskbar is never covered) and are cleared when actions finish, stop or fail. The bar-at-launch setting controls whether the bar opens at startup.
@@ -154,7 +154,7 @@ jobs:
           - UNSIGNED build: Windows SmartScreen / Smart App Control may warn or block it.
 
           日本語:
-          - 公式Opensky 0.9.11と0.9.12を取り込みました。操作中に画面が変化しても「The target changed」で止まらず再判断するようになり、動き続けるページ（動画・アニメーション等）でもクリック／入力でき、Webエディタやターミナルへの入力確認が改善、「Did that work?」確認が大幅に減少、低速・不安定な回線やVPN／アンチウイルス環境での接続・ダウンロードが改善、Windowsではスクロール量が倍になる問題、Chrome等への改行入力（Shift+Return）、ショートカットキー認識を修正しています。Apple silicon Macのスクロールも修正されています。
+          - 公式Opensky 0.9.13と0.9.14を取り込みました。自前のCodexツールがOpensky側に届かなくなり、途中で止まっていたリクエストが完了しやすく、同じ動作を繰り返すループが解消され、システムのプロキシ設定に対応（ローカル・非暗号化接続はプロキシを通しません）、Windows on ARMで音声認識とプライベートAIがネイティブ動作し、GNOMEの画面共有をPipeWireから直接読むようになりました。Gemini Liveへの音声指示では画面をより詳しく確認するようになり、小さなボタンの命中率が上がっています（公式テストで48件中43件、従来32件）。なお自前のGoogleキーでGemini Liveを使う場合、画像のカウントが約2倍になります（公式の料金例では$0.63→$0.95／時）。ChatGPTやOpenRouter経由には影響ありません。
           - Muse MCPブリッジ（status / observe / point / act / stop）。クリック・入力と特権操作は既定オフの設定スイッチの内側にあり、ブリッジの観測・指差し・操作は選択した共有画面に追従します。
           - 日本語の直接音声コマンド、GPU音声認識（Whisper baseモデル。大型化しても実用上の差がなかったため最初の小さなモデルを維持）とGPUオンデバイスモデル（Vulkan）。いずれもCPUフォールバック付きです。
           - オーバーレイは作業領域内に留まり（タスクバーを覆いません）、操作の終了・停止・失敗時に消えます。起動時にバーを開くかどうかは設定で選べます。

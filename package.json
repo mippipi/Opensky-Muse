@@ -1,9 +1,9 @@
 {
   "name": "opensky",
   "productName": "Opensky",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "private": true,
-  "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.12",
+  "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.14",
   "author": "Saad Kamal and Opensky contributors",
   "main": "app/main.js",
   "scripts": {
@@ -13,6 +13,7 @@
     "pack": "npm run servers && electron-builder --dir --config.appId=app.opensky.desktop.dev --config.mac.extendInfo.CFBundleDisplayName=\"Opensky Dev\"",
     "dist": "npm run servers && electron-builder",
     "servers": "node scripts/whisper.js && node scripts/llama.js && node scripts/windows-helper.js",
+    "servers:arm64": "node scripts/whisper.js --arm64 && node scripts/llama.js --arm64",
     "whisper": "node scripts/whisper.js",
     "test:whisper": "node scripts/check-whisper.js",
     "test:llama": "node scripts/check-llama.js",
@@ -103,6 +104,7 @@
             "whisper-server.exe",
             "whisper-server-compat.exe",
             "vulkan-1.dll",
+            "whisper-server-arm64.exe",
             "ggml-base-q5_1.bin",
             "LICENSE"
           ]
@@ -113,6 +115,7 @@
           "filter": [
             "llama-server.exe",
             "vulkan-1.dll",
+            "llama-server-arm64.exe",
             "LICENSE"
           ]
         },
@@ -149,7 +152,8 @@
     "afterPack": "./scripts/verify-package.js",
     "linux": {
       "asarUnpack": [
-        "app/gnome-portal.py"
+        "app/gnome-portal.py",
+        "app/pipewire.py"
       ],
       "target": [
         "AppImage",

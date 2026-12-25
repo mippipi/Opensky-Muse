@@ -92,8 +92,10 @@ try {
                      'vk_swiftshader.dll', 'vulkan-1.dll', $speech,
                      'resources\whisper\whisper-server-compat.exe',
                      'resources\whisper\vulkan-1.dll',
+                     'resources\whisper\whisper-server-arm64.exe',
                      'resources\llama\llama-server.exe',
                      'resources\llama\vulkan-1.dll',
+                     'resources\llama\llama-server-arm64.exe',
                      'resources\controls\opensky-controls.exe', $native) {
     Set-Content -LiteralPath (Join-Path $fixture $name) -Value 'Valid'
   }
@@ -125,6 +127,10 @@ try {
   Remove-Item -LiteralPath (Join-Path $fixture $speech)
   Expect-Failure 'Missing Windows components.*whisper-server.exe'
   Set-Content -LiteralPath (Join-Path $fixture $speech) -Value 'Valid'
+  $own = Join-Path $fixture 'resources\llama\llama-server-arm64.exe'
+  Remove-Item -LiteralPath $own
+  Expect-Failure 'Missing Windows components.*llama-server-arm64.exe'
+  Set-Content -LiteralPath $own -Value 'Valid'
   Remove-Item -LiteralPath $koffi
   Expect-Failure 'Missing Windows components.*koffi.node'
 } finally {

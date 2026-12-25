@@ -56,8 +56,10 @@ foreach ($name in @(
   'resources\whisper\whisper-server.exe',
   'resources\whisper\whisper-server-compat.exe',
   'resources\whisper\vulkan-1.dll',
+  'resources\whisper\whisper-server-arm64.exe',
   'resources\llama\llama-server.exe',
   'resources\llama\vulkan-1.dll',
+  'resources\llama\llama-server-arm64.exe',
   'resources\controls\opensky-controls.exe',
   'resources\app.asar.unpacked\node_modules\@koromix\koffi-win32-x64\win32_x64\koffi.node'
 )) {
