@@ -42,7 +42,6 @@ if (needsX11Relaunch(process.env, process.argv, process.platform))
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -55,6 +54,7 @@ const {
   whisperLanguage,
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
+const { saveFile } = require("./save-file");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
 const { runShell, fileOp, openPath } = require("./bridge-privileged");
 const Live = require("./realtime");
@@ -85,8 +85,10 @@ const {
   credentials,
   readKey,
   saveConfig,
+  forgetKey,
   codexModels,
   liveModels,
+  sharesNames,
   slots,
   reviewLevel,
   askLess,
@@ -125,7 +127,6 @@ const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds, trim, watchDisplays } = require("./bar-bounds");
 const {
   Visibility,
-  MarkVisibility,
   coverage,
   everywhere,
   letGo,
@@ -134,7 +135,13 @@ const {
   trueFocus,
   watchActiveWindow,
 } = require("./visibility");
-const { Pointer, Unseen, gridPoint, wheelRest } = require("./pointer");
+const {
+  Pointer,
+  Unseen,
+  gridPoint,
+  pictureLag,
+  wheelRest,
+} = require("./pointer");
 const {
   overlayMark,
   raiseOverlay,
@@ -157,6 +164,7 @@ const {
   LastApp,
   settledWindow,
 } = require("./controls/front");
+const { bringForward } = require("./controls/forward-mac");
 const { Numbers, numberCommand } = require("./controls/numbers");
 const { platformAccess } = require("./controls/platform");
 const { clickPatch, pointTarget } = require("./controls/map");
@@ -167,12 +175,14 @@ const {
   approve,
   patchMatches,
   leftText,
+  smallChange,
   movement,
   reviewing,
   reviewCount,
 } = require("./controls/review");
 const { paste } = require("./paste");
 const { createShare, WorkScreen } = require("./share");
+const { capturesOff } = require("./windows-capture");
 const { Login, LOGIN_FLAG } = require("./login");
 const { trustSystem } = require("./certificates");
 const { followSystemProxy, followProxy } = require("./proxy");
@@ -204,6 +214,9 @@ const tr = (text, values) => translate(locale, text, values);
 let visibility;
 const provider = () =>
   config.provider || availableKey(config, providerEnv) || "chatgpt";
+// The choice may have been saved before this AI stopped getting names.
+const namesShared = () =>
+  config.shareControls === true && sharesNames(provider());
 let auth;
 async function account(login) {
   auth?.close("Sign-in cancelled.");
@@ -272,6 +285,7 @@ let bar,
   escapeTime = 0,
   escapeTimer,
   idleTimer,
+  waiting = false, // Somebody needs the AI's answer.
   clearMarks,
   stopActiveWatch;
 // A custom port means someone runs their own speech server.
@@ -311,6 +325,20 @@ const status = (text) => {
 };
 // Show how a request ended: “done”, “reply”, “paused”, “missed” or “notice”.
 function end(kind, data) {
+  // On a desktop that Opensky doesn't support, its own dialogs look like the
+  // person taking over. Carrying on would only bring back the same dialog.
+  if (
+    driver.unsupported &&
+    !waylandOnly &&
+    (kind === "paused" || (kind === "notice" && data.right?.act === "carry"))
+  ) {
+    kind = "notice";
+    data = {
+      title: tr("That didn’t work"),
+      text: tr("Use GNOME, Hyprland or an X11 session."),
+      right: { label: tr("OK"), act: "dismiss" },
+    };
+  }
   ui("end", {
     kind,
     ...(kind === "notice" ? { notice: data } : { text: data }),
@@ -408,6 +436,13 @@ function screenName() {
 const windowSupported =
   !waylandOnly && !compositor && !(linux && process.env.WAYLAND_DISPLAY);
 let candidate;
+// The Windows helper leaves on Stop and after ten quiet minutes, and knows no
+// window until it has started again. An unknown window can't be chosen, so wait.
+async function focusedWindow() {
+  const { signal } = guard;
+  await guard.access.warm?.(signal);
+  return signal.aborted ? null : guard.access.focus();
+}
 // A shortcut remembers the target before the bar takes focus. Releasing
 // the bar to an unexpected window must never grant access to that window.
 async function identifyWindow() {
@@ -417,14 +452,16 @@ async function identifyWindow() {
     return identity && !identity.endsWith(":0") ? identity : null;
   }
   if (!linux) return frontNow()?.toString();
-  return (await guard.access.focus())?.window;
+  return (await focusedWindow())?.window;
 }
 async function foregroundWindow() {
   try {
     if (!windowSupported || bar?.isFocused()) return null;
     const before = linux ? null : await identifyWindow();
-    const focused = await guard.access.focus();
+    const focused = await focusedWindow();
     if (!focused?.window || !focused.frame || bar?.isFocused()) return null;
+    // A sheet isn't the window they chose, and closes at any moment.
+    if (focused.sheet) return null;
     const { frame } = focused;
     if (!linux && (!before || before !== (await identifyWindow()))) return null;
     const pid = mac ? Number(before.split(":")[0]) : undefined;
@@ -478,7 +515,6 @@ const shared = () => {
   return display;
 };
 const apiKey = () => readKey(provider(), config, safeStorage, providerEnv);
-const marks = new MarkVisibility(() => overlay);
 const monitorPixels = (display) => {
   // A selected window already has a native frame. It needn't fill a monitor.
   if (windowOnly.active) {
@@ -558,10 +594,12 @@ function topFrame() {
   }
 }
 const guard = new Guard({
-  access: platformAccess((read) => marks.behind(read)),
+  access: platformAccess(),
   scope: windowOnly,
   scrollChanged: scrollCheck(nativeImage),
+  lag: windows ? pictureLag : 0,
   multiple,
+  oneStep: () => provider() === "here",
   area: sharedArea,
   windowFrame,
   windowAt: () => driver.windowAt?.(guard.signal).catch(() => null),
@@ -601,7 +639,7 @@ const guard = new Guard({
   read: () => media("frame"),
   front: frontApp,
   approve: async (proposal) => {
-    let keyboard = false,
+    let pressed = 0,
       clicked = false,
       touched = false;
     const spoken = await canHearAnswer(proposal.signal);
@@ -636,7 +674,7 @@ const guard = new Guard({
           clicked = allow;
         },
         onShortcut: () => {
-          keyboard = true;
+          pressed++;
         },
       });
       // Only a click in the question moves the keyboard. After a timeout the
@@ -652,14 +690,14 @@ const guard = new Guard({
       // Also when the question couldn't be shown.
       front?.stop();
     }
-    if (allowed && keyboard && driver.waitForApprovalRelease)
+    if (allowed && pressed && driver.waitForApprovalRelease)
       await waitKeys(driver.waitForApprovalRelease, {
         signal: proposal.signal,
       });
     // The click on Allow belongs to the review. Subsequent input still pauses.
     if (allowed && driver.gnome && !proposal.signal.aborted)
       await driver.reviewed();
-    return allowed && (clicked ? "click" : keyboard ? "keys" : true);
+    return allowed && { clicks: +clicked, strokes: pressed };
   },
   clicks: () => driver.clicks?.(),
   strokes: () => driver.strokes?.(),
@@ -667,6 +705,7 @@ const guard = new Guard({
   reviewMode,
   patchMatches,
   leftText,
+  smallChange,
   movement,
 });
 function reviewMode() {
@@ -1067,22 +1106,9 @@ function write(next) {
   try {
     backupPreferences(configPath);
   } catch {}
-  // A full disk must not truncate the previous shortcut, approvals or keys.
-  // Keep the new file private and on the same volume for replacement.
-  const data = JSON.stringify(next);
-  const staged = configPath + "." + randomUUID();
-  const fd = fs.openSync(staged, "wx", 0o600);
-  try {
-    try {
-      fs.writeFileSync(fd, data);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(staged, configPath);
-  } catch (error) {
-    fs.rmSync(staged, { force: true });
-    throw error;
-  }
+  // A full disk or a power cut must not cost anyone their keys or approvals.
+  saveFile(configPath, JSON.stringify(next));
+
   config = next;
 }
 // The text of a setting's window never decides more than that setting.
@@ -1158,7 +1184,7 @@ function settings() {
     preferences: config.preferences || "",
     slow: !!config.slow,
     reviewMode: reviewMode(),
-    shareControls: config.shareControls === true,
+    shareControls: namesShared(),
     mcpBridge: {
       enabled: config.mcpBridgeEnabled === true,
       actionsEnabled: config.mcpBridgeActionsEnabled === true,
@@ -1167,8 +1193,8 @@ function settings() {
       listening: Boolean(mcpBridge?.listening),
       port: MCP_BRIDGE_PORT,
     },
-    // Only these desktops can name their buttons.
-    controlNames: !driver.hypr && !driver.gnome,
+    // Only these desktops can name their buttons, and not every AI gets them.
+    controlNames: !driver.hypr && !driver.gnome && sharesNames(connection),
     pointerMode: pointerMode(config.pointerMode),
     speed: config.speed || "",
     shortcut,
@@ -1319,29 +1345,32 @@ handle("setup", async (action, value) => {
     return show();
   }
 });
-// ChatGPT's own sign-in program. People who already have one keep it.
+// ChatGPT's own sign-in program. People who already have one keep it, and
+// Opensky uses its own copy instead if theirs doesn't start or is too old.
 handle("connector", async () => {
-  try {
-    return void codex.command();
-  } catch {
-    let last = 0;
-    await installConnector({
-      progress: (done, total) => {
-        if (done < total && Date.now() - last < 150) return;
-        last = Date.now();
-        setup.send("connector", { done, total });
-      },
-    }).catch((error) => {
-      throw Error(
-        {
-          space: "There isn’t enough free space for the ChatGPT connector.",
-          changed:
-            "The ChatGPT connector didn’t arrive intact, so Opensky threw it away. Try again.",
-        }[error.kind] ||
-          "The ChatGPT connector couldn’t be downloaded. Check your internet connection.",
-      );
-    });
-  }
+  const { works, outdated } = await codex.inspect();
+  if (works && !outdated) return;
+  let last = 0;
+  await installConnector({
+    progress: (done, total) => {
+      if (done < total && Date.now() - last < 150) return;
+      last = Date.now();
+      setup.send("connector", { done, total });
+    },
+  }).catch((error) => {
+    // An older Codex can still have a model that works.
+    if (works) return;
+    throw Error(
+      {
+        space: "There isn’t enough free space for the ChatGPT connector.",
+        changed:
+          "The ChatGPT connector didn’t arrive intact, so Opensky threw it away. Try again.",
+        certificate:
+          "Opensky couldn’t verify the server’s certificate. Check this computer’s clock, or ask whoever runs your network.",
+      }[error.kind] ||
+        "The ChatGPT connector couldn’t be downloaded. Check your internet connection.",
+    );
+  });
 });
 handle("onDevice", async (action) => {
   if (action === "download") onDevice.download();
@@ -1412,7 +1441,11 @@ handle("connect", async (choice) => {
       if (checkModel) {
         const available = await account(false);
         if (!available.some((m) => m.id === model))
-          throw Error("Select an available ChatGPT vision model in Settings.");
+          throw Error(
+            (await codex.inspect()).outdated
+              ? "This model needs a newer ChatGPT connector. Press Switch, then ChatGPT, and Opensky adds it."
+              : "Select an available ChatGPT vision model in Settings.",
+          );
       } else if (checkLocal) {
         const { models } = await inspectServer(
           next.customBaseUrl,
@@ -1461,9 +1494,8 @@ handle("forgetKey", () => {
   const slot = slots[provider()];
   if (!slot) return settings();
   connectionRequest++;
-  const next = { ...config };
+  const next = forgetKey(config, slot);
   if (next.autoListen) delete next.autoListen;
-  delete next[slot];
   write(next);
   stop();
   refreshSettings();
@@ -1503,7 +1535,7 @@ handle("models", async () => {
           config.customBaseUrl,
           readSavedServerKey(config.customBaseUrl),
         )
-      ).models.filter((m) => m.sees !== false),
+      ).models.filter((m) => m.sees !== false && !m.busy),
   }[id];
   return list ? (await list()).map((m) => ({ id: m.id })) : [];
 });
@@ -1590,7 +1622,7 @@ async function testFrame(signal) {
     signal.throwIfAborted();
     return !nativeImage.createFromDataURL(frame).isEmpty();
   } finally {
-    if (token === epoch && !busy && !voice) ui("release");
+    if (token === epoch && !busy && !voice) releaseScreen();
   }
 }
 // Only the bar can request the full report.
@@ -1735,13 +1767,15 @@ async function show({ listen = true } = {}) {
     if (windowOnly.active && windowSupported && !busy) {
       const token = epoch;
       // On Windows the UI Automation token includes process start time.
-      // A recycled handle alone cannot authorize a new selection.
+      // A recycled handle alone cannot authorize a new selection, and neither
+      // can a window that came to the front in the meantime.
       const intended = await (
-        process.platform === "win32"
-          ? Promise.resolve(guard.access.focus()).then((focus) => focus?.window)
+        windows
+          ? foregroundWindow().then((window) => window?.token)
           : identifyWindow()
       ).catch(() => null);
-      if (bar.isDestroyed() || token !== epoch) return;
+      // They may have pressed the shortcut again, and the bar is already open.
+      if (bar.isDestroyed() || token !== epoch || bar.isFocused()) return;
       candidate = intended;
     }
     if (waylandOnly) {
@@ -1796,7 +1830,10 @@ function origin() {
 // It opens on the screen in use, unless the person dragged it somewhere.
 async function bringBar() {
   try {
-    const display = (await windowDisplay()) ?? pointerDisplay();
+    // show() has just noted the window. A click on the icon in the taskbar
+    // makes the taskbar the one in front.
+    const display =
+      (await windowDisplay(guard.signal, true)) ?? pointerDisplay();
     const place = layout.open(display.workArea, bar.getBounds());
     if (!place) return;
     bar.setBounds(place);
@@ -2010,12 +2047,22 @@ function clearOverlay() {
   clearTimeout(clearMarks);
   clearTimeout(pointerTimer);
   if (overlay && !overlay.isDestroyed()) {
-    marks.hide();
+    overlay.hide();
     if (pointing) overlay.setContentProtection(false);
     pointing = false;
     overlay.webContents.send("clear");
   }
 }
+const screenSource = (sources) =>
+  workScreen.source(
+    sources,
+    windows
+      ? (display) =>
+          display.id === screen.getPrimaryDisplay().id
+            ? driver.primaryScreen()
+            : driver.screenNumber(monitorPixels(display))
+      : undefined,
+  );
 const sharing = createShare(async () => {
   if (windowOnly.active) return windowOnly.source();
   const selected = driver.gnome && driver.portal.bounds;
@@ -2024,16 +2071,7 @@ const sharing = createShare(async () => {
     types: ["screen"],
     thumbnailSize: { width: 0, height: 0 },
   });
-  if (!driver.gnome)
-    return workScreen.source(
-      sources,
-      windows
-        ? (display) =>
-            display.id === screen.getPrimaryDisplay().id
-              ? driver.primaryScreen()
-              : driver.screenNumber(monitorPixels(display))
-        : undefined,
-    );
+  if (!driver.gnome) return screenSource(sources);
   return selected === driver.portal.bounds
     ? portalSource(sources, screen.getAllDisplays(), selected)
     : null;
@@ -2048,12 +2086,13 @@ const pointerDisplay = () =>
   screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
 const barDisplay = () => screen.getDisplayMatching(bar.getBounds());
 // Undefined without a window, and null if it's unclear which screen it's on.
-async function windowDisplay(signal = guard.signal) {
+async function windowDisplay(signal = guard.signal, noted = false) {
   let frame;
   if (windows) {
-    const window = bar.isFocused()
-      ? previous
-      : await inFront(() => signal.throwIfAborted());
+    const window =
+      noted || bar.isFocused()
+        ? previous
+        : await inFront(() => signal.throwIfAborted());
     frame = window && driver.frameOf?.(window);
     // Only the desktop and the taskbar say nothing about a display.
     if (
@@ -2138,7 +2177,7 @@ function workOn(display) {
   // An open picture, and anything read from it, is about the other screen.
   guard.moved();
   sharing.end();
-  ui("release");
+  releaseScreen();
   clearOverlay();
   return true;
 }
@@ -2203,7 +2242,7 @@ function stop(message = "") {
   driver.close?.();
   // Release the OCR pool with the session; a new one is built on demand.
   closeLabelWorker();
-  voice = busy = holding = false;
+  voice = busy = waiting = holding = false;
   visibility?.cancelFocus?.();
   visibility?.restore(false);
   presence?.setToolTip("Opensky");
@@ -2224,11 +2263,11 @@ const ranHere = (request) =>
   !!request && (request.number !== undefined || isWorkflow(request.text));
 function finish(message, kind = "done") {
   clearThinkingBar();
-  if (guard.unverified || guard.unverifiedClick) {
+  const here =
+    lesson || request === null || (!request && voice) || ranHere(request);
+  if (guard.doubtful || (here && guard.unverified)) {
     kind = "notice";
     // It held the rest back, because the keys would have gone somewhere else.
-    const here =
-      lesson || request === null || (!request && voice) || ranHere(request);
     if (here) request = null;
     else if (request) request.inspect = true;
     message =
@@ -2261,13 +2300,13 @@ function finish(message, kind = "done") {
   disarm();
   voiceHandoff = undefined;
   placed = undefined;
-  busy = false;
+  busy = waiting = false;
   if (holding === "interrupted") holding = "clicked";
   end(kind, message);
   ui("busy", false);
   if (!voice) {
     if (!numbers.active) globalShortcut.unregister("Escape");
-    ui("release");
+    releaseScreen();
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       live?.close();
@@ -2444,30 +2483,63 @@ async function takeMedia(kind, arg) {
   if (kind !== "frame" && kind !== "zoom") throw Error(unsupported);
   return windowOnly.read(() => captureMedia(kind, arg));
 }
+// Windows 11 26H2 can refuse live video of the screen to an app like this one,
+// even if its settings allow it. Until the screen is released, take a new
+// picture each time instead. Never go around somebody's own choice there.
+const refused =
+  "Opensky couldn’t see the screen. Check screen capture in Windows Settings.";
+let stills = false;
+function releaseScreen() {
+  stills = false;
+  ui("release");
+}
+async function still() {
+  const display = shared();
+  const { width, height } = monitorPixels(display);
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width, height },
+  });
+  if (shared().id !== display.id) throw Error("Display changed. Ask again.");
+  const img = screenSource(sources)?.thumbnail;
+  if (!img || img.isEmpty()) throw Error(refused);
+  return img;
+}
 async function captureMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
-  if (compositor && kind !== "record") {
-    const img = await capture();
-    if (kind === "zoom") return compositorDetail(img, arg);
-    const { width, height } = img.getSize();
-    if (kind === "crop") {
-      const x = Math.floor((width * arg.x) / 1000),
-        y = Math.floor((height * arg.y) / 1000);
-      return img
-        .crop({
-          x,
-          y,
-          width: Math.max(1, Math.floor((width * arg.w) / 1000)),
-          height: Math.max(1, Math.floor((height * arg.h) / 1000)),
-        })
-        .toDataURL();
-    }
-    return jpeg(img);
+  if (kind === "record") return fromStream(kind, arg);
+  if (compositor) return part(await capture(), kind, arg);
+  if (stills) return part(await still(), kind, arg);
+  try {
+    return await fromStream(kind, arg);
+  } catch (error) {
+    if (error.message !== refused || windowOnly.active || capturesOff())
+      throw error;
+    const token = epoch;
+    const img = await still();
+    if (token === epoch) stills = true;
+    return part(img, kind, arg);
   }
+}
+function part(img, kind, arg) {
+  if (kind === "zoom") return compositorDetail(img, arg);
+  if (kind !== "crop") return jpeg(img);
+  const { width, height } = img.getSize();
+  return img
+    .crop({
+      x: Math.floor((width * arg.x) / 1000),
+      y: Math.floor((height * arg.y) / 1000),
+      width: Math.max(1, Math.floor((width * arg.w) / 1000)),
+      height: Math.max(1, Math.floor((height * arg.h) / 1000)),
+    })
+    .toDataURL();
+}
+function fromStream(kind, arg) {
   return new Promise((resolve, reject) => {
     const id = ++requestId;
+    // Don't say that it timed out. That would read like a lost connection.
     const timer = setTimeout(
-      () => requests.get(id)?.(null, "Screen capture timed out."),
+      () => requests.get(id)?.(null, "Opensky couldn’t see the screen."),
       25000,
     );
     requests.set(id, (value, error) => {
@@ -2525,7 +2597,8 @@ function mark(s, center) {
   const display = shared();
   const placed = overlayMark(s, display);
   raiseOverlay(overlay, placed.overlayBounds);
-  marks.show();
+  overlay.showInactive();
+
   if (windows && s.action === "label") {
     const bounds = monitorPixels(display);
     sendMark(placed.mark, center ?? gridPoint(bounds, s), bounds, display);
@@ -2543,11 +2616,13 @@ async function showPointer({ x, y }, point, bounds) {
   if (!overlay || overlay.isDestroyed()) return;
   clearTimeout(pointerTimer);
   clearTimeout(clearMarks);
+  if (!pointing && overlay.isVisible()) unseen?.leave();
   pointing = true;
   const placed = overlayMark({ action: "pointer", x, y }, shared());
   raiseOverlay(overlay, placed.overlayBounds);
   overlay.setContentProtection(true);
-  marks.show();
+  unseen?.show();
+  overlay.showInactive();
   const slow = !!config.slow;
   if (windows && point && bounds)
     sendMark({ ...placed.mark, slow }, point, bounds, shared());
@@ -2555,7 +2630,9 @@ async function showPointer({ x, y }, point, bounds) {
   await delay(slow ? 720 : 220);
 }
 function tapPointer() {
-  if (pointing) overlay.webContents.send("mark", { action: "tap" });
+  if (!pointing) return;
+  unseen?.show();
+  overlay.webContents.send("mark", { action: "tap" });
 }
 // It stays between steps and leaves soon after the work ends.
 function restPointer() {
@@ -3127,6 +3204,7 @@ async function execute(
       if (a === "move") return guard.hover(s, before);
       const feedback = await guard.after(s, steps[index + 1], {
         arrived,
+        handed: !!before.pressed,
         settle: true,
         hand,
         target: before.target,
@@ -3229,7 +3307,15 @@ async function execute(
         visibility.park(windows ? screen.screenToDipPoint(at) : at)
       )
         await delay(35);
-      if (a.includes("click") && !localOnly) await guard.recheck(before, s);
+      if (a.includes("click") && !localOnly) {
+        await guard.recheck(before, s);
+        if (mac) {
+          // Nothing comes forward while they are dragging.
+          await pointer.free(before.verify ?? check);
+          if (await bringForward(at, { signal, delay }))
+            await guard.cameForward(before, s);
+        }
+      }
       const send = (place) => {
         checkCapture?.();
         checkDisplay();
@@ -3334,6 +3420,10 @@ async function execute(
       if (sendEscape) globalShortcut.unregister("Escape");
       try {
         await driver.press(s.text, signal, target);
+        // A text expander or a keyboard remapper looks at each key first and
+        // passes it on a moment later. Until then, our shortcut would catch it
+        // and end this request.
+        if (sendEscape) await delay(150);
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
       }
@@ -3372,6 +3462,7 @@ async function execute(
       // These desktops deliver each key to the current window. Never
       // queue the rest of the text while a focus change could redirect it.
       const gap = 12;
+      await driver.letters?.(s.text);
       for (const character of s.text) {
         const start = performance.now();
         await checkKeys();
@@ -3471,7 +3562,9 @@ function connect() {
       // that out for 0.15 seconds after the bar is gone.
       const named =
         driver.hypr && contains(bar.getBounds(), screen.getCursorScreenPoint());
-      settled = delay(named ? 200 : 55);
+      // Windows still sends pictures with the bar for a moment. Opensky would
+      // take it for a change on the screen and not send the step.
+      settled = delay(named ? 200 : windows ? pictureLag : 55);
     }
   }
   // The image stays bound to its original target while the bar is visible.
@@ -3514,7 +3607,7 @@ function connect() {
         beforeNextStep = showStop();
     }, 600);
   }
-  return (live = new Client(key, {
+  const client = new Client(key, {
     prepare,
     tr: trace,
     provider: mode,
@@ -3572,9 +3665,9 @@ function connect() {
       if (!isWorkflow(text)) return undefined;
       return inPlace(() => runWorkflow(text, true));
     },
-    controlRefs: config.shareControls === true,
+    controlRefs: namesShared(),
     observe: (frame, share = true) =>
-      guard.observe(frame, share && config.shareControls === true),
+      guard.observe(frame, share && namesShared()),
     bind: (frame) =>
       bindScreen(frame, {
         display: left.pictures.includes(frame) ? left.display : shared(),
@@ -3616,6 +3709,7 @@ function connect() {
       return act(steps);
     },
     done: (message) => {
+      waiting = false;
       if (message.startsWith("Paused · ")) return stop(message);
       // It ended without a word although a step is still missing.
       if (guard.unfinished && /^done[.!]?$/i.test(message))
@@ -3624,7 +3718,7 @@ function connect() {
       const end = () =>
         finish(
           tr(message),
-          acted && message.length <= 48 && !/[\n?]/.test(message)
+          acted && message.length <= 48 && !/[\n?]|^Paused\b/.test(message)
             ? "done"
             : "reply",
         );
@@ -3647,7 +3741,12 @@ function connect() {
       clearThinkingBar();
       return hide ?? showStop();
     },
-    error: stop,
+    error: (message) => {
+      if (waiting || voice) return stop(message);
+      // Nothing was asked of it. An answer stays, and the next request
+      // connects again.
+      if (live === client) live = null;
+    },
     status: (text) => {
       if (text === "Listening…") {
         // New speech interrupts the previous task before it can finish and
@@ -3656,7 +3755,7 @@ function connect() {
         visibility?.restore();
         hearing = true;
       }
-      busy = true;
+      busy = waiting = true;
       ui("busy", true);
       watchEscape();
       progress(text);
@@ -3709,7 +3808,8 @@ function connect() {
       return frame;
     },
     arm,
-  }));
+  });
+  return (live = client);
 }
 ipcMain.handle("settings", (event) => {
   if (ours(event)) return settings();
@@ -3811,6 +3911,7 @@ async function startListening(requested, automatic) {
   request = undefined;
   driver.beginInput?.();
   guard.access.warm?.();
+  waiting = true;
   const client = connect();
   if (requested !== epoch) return;
   if (!client.speech?.recognize) numbers.clear();
@@ -3875,13 +3976,6 @@ ipcMain.on("warm", () => {
     return;
   try {
     const candidate = connect();
-    const report = candidate.error;
-    candidate.error = (message) => {
-      if (busy || voice) report(message);
-      else if (live === candidate) {
-        live = null;
-      }
-    };
     idleTimer = setTimeout(() => {
       if (live === candidate) {
         candidate.close();
@@ -4311,6 +4405,7 @@ async function run(input, command) {
   clearTimeout(idleTimer);
   const token = epoch;
   busy = true;
+  waiting = false;
   ui("busy", true);
   try {
     // Only grant a release window to Enter already held at submission.
@@ -4389,6 +4484,7 @@ async function run(input, command) {
         return;
       }
       const client = connect();
+      waiting = true;
       const request = client.ask(input);
       // Realtime starts its own epoch synchronously inside ask().
       const requestEpoch = epoch;
@@ -4519,12 +4615,12 @@ else
       ...primary().workArea,
     });
     overlay.setIgnoreMouseEvents(true);
-    if (process.platform === "win32") {
-      overlay.setContentProtection(true);
-      const needed = !driver.leftOut(overlay.getNativeWindowHandle());
-      overlay.setContentProtection(false);
-      unseen = new Unseen({ win: overlay, needed, showing: () => pointing });
-    }
+    if (windows)
+      unseen = new Unseen({
+        win: overlay,
+        leftOut: () => driver.leftOut(overlay.getNativeWindowHandle()),
+        showing: () => pointing,
+      });
     bar = windowFor("bar", compact);
     if (windows) trueFocus(bar, () => driver.active());
     toBar = mail(bar.webContents);
@@ -4614,7 +4710,7 @@ else
         refreshSettings();
         presence.refresh();
       });
-    presence = new Presence({ state: presenceState, choose, open: show, tr });
+    presence = new Presence({ state: presenceState, choose, tr });
     applyPresence();
     if (!waylandOnly) updates.schedule(config.automaticUpdates);
     syncMcpBridge().catch(() => {

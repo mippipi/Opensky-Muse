@@ -95,7 +95,7 @@ test("saving settings backs up first and startup restores", () => {
   assert.ok(write.indexOf("backupPreferences(configPath)") > -1);
   assert.ok(
     write.indexOf("backupPreferences(configPath)") <
-      write.indexOf("fs.renameSync(staged, configPath)"),
+      write.indexOf("saveFile(configPath"),
   );
   assert.ok(main.includes("saved = restorePreferences(configPath)"));
 });

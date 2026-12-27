@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { setImmediate: flush } = require("node:timers/promises");
 const { Gemini } = require("../app/gemini");
+const { longPause } = require("../app/commands");
 const { upToNextLook } = require("../app/controls/guard");
 const { trouble } = require("../app/trouble");
 const { translate } = require("../app/i18n");
@@ -45,6 +46,11 @@ class Socket extends EventEmitter {
     this.emit("close", 1000);
   }
 }
+// The picture after a step is a message of its own, after the results.
+const results = (ws) =>
+  ws.sent.findLast((m) => m.toolResponse).toolResponse.functionResponses;
+const picture = (ws) =>
+  ws.sent.at(-1).clientContent.turns[0].parts[0].inlineData.data;
 function setup(t, provider = "gemini", options = {}) {
   const actions = [],
     answers = [],
@@ -149,12 +155,15 @@ test("Gemini pairs controls with the typed turn and final tool image", async (t)
   await flush();
   assert.deepEqual(observed, [blue, red]);
   assert.deepEqual(actions, [label, second]);
-  const results = ws.sent.at(-1).toolResponse.functionResponses;
   assert.deepEqual(
-    results.map((r) => r.response.output),
+    results(ws).map((r) => r.response.output),
     ["Executed", "Executed\nred controls"],
   );
-  assert.equal(results.at(-1).parts[0].inlineData.data, "cmVk");
+  // Google shrinks a picture inside of a result to a thumbnail.
+  assert(results(ws).every((r) => !r.parts && r.scheduling === "SILENT"));
+  assert(ws.sent.at(-2).toolResponse);
+  assert.equal(ws.sent.at(-1).clientContent.turnComplete, true);
+  assert.equal(picture(ws), "cmVk");
   assert.deepEqual(errors, []);
 });
 
@@ -179,10 +188,7 @@ test("Gemini audio keeps its initial control lookup local and skips idle video",
   ]);
   assert.deepEqual(actions, [label]);
   assert(!JSON.stringify(ws.sent).includes("private controls"));
-  assert.equal(
-    ws.sent.at(-1).toolResponse.functionResponses[0].response.output,
-    "Executed\nupdated controls",
-  );
+  assert.equal(results(ws)[0].response.output, "Executed\nupdated controls");
 });
 
 test("a spoken answer cannot use an old monitor, even with identical pixels", async (t) => {
@@ -348,11 +354,8 @@ test("live video suppresses duplicate frames and keeps streaming while a tool ru
   await bot.screen.reading;
   await flush();
   assert.equal(videos().length, 2);
-  assert.equal(ws.sent.at(-1).toolResponse.functionResponses[0].id, call.id);
-  assert.equal(
-    ws.sent.at(-1).toolResponse.functionResponses[0].parts[0].inlineData.data,
-    "cmVk",
-  );
+  assert.equal(results(ws)[0].id, call.id);
+  assert.equal(picture(ws), "cmVk");
   ws.message({
     serverContent: {
       outputTranscription: { text: "Applied." },
@@ -408,40 +411,55 @@ test("OpenRouter uses a bearer key, 24 kHz and one tool reply per completed call
   assert.deepEqual(answers, ["Done."]);
   assert.deepEqual(errors, []);
 });
-test("an invalid later call prevents the entire group from running", async (t) => {
-  const { bot, actions, errors } = setup(t);
-  const ws = await start(bot);
-  await bot.ask("test");
-  ws.message({
-    toolCall: {
-      functionCalls: [
-        call,
-        {
-          ...call,
-          id: "two",
-          args: { steps: [{ action: "unknown", effect: "none" }] },
-        },
+test("a plan that can't run is answered, stops its whole group and leaves Gemini Live open", async (t) => {
+  for (const provider of ["gemini", "routerlive"])
+    for (const [step, why] of [
+      [{ action: "unknown", effect: "none" }, /Unsupported action\. Use only/],
+      [{ action: "click", effect: "unknown" }, /Give every step an effect/],
+      [
+        { action: "open", text: "Blender", effect: "none" },
+        /Unsupported app\. Use open only for listed/,
       ],
-    },
-  });
-  await flush();
-  assert.deepEqual(actions, []);
-  assert.match(errors[0], /Unsupported action/);
-  assert.equal(ws.readyState, 3);
+      [
+        { action: "click", x: 1920, y: 5, effect: "none" },
+        /Invalid position\. Give x and y from 0 to 1000/,
+      ],
+      [
+        { action: "double_click", text: "Blender", effect: "none" },
+        /Invalid position\. Give x and y from 0 to 1000/,
+      ],
+    ]) {
+      const { bot, actions, answers, errors } = setup(t, provider);
+      const ws = await start(bot);
+      await bot.ask("test");
+      const before = ws.sent.length;
+      const wrong = (name) =>
+        bot.receive({
+          calls: [
+            { ...call, id: name + "-1" },
+            { ...call, id: name + "-2", args: { steps: [step] } },
+          ],
+        });
+      await wrong("first");
+      const sent = JSON.stringify(ws.sent.slice(before));
+      assert.match(sent, /Nothing ran\./);
+      assert.match(sent, why);
+      assert.doesNotMatch(sent, /Blender|1920|Executed/);
+      assert.deepEqual([actions, answers, errors], [[], [], []]);
+      assert.equal(ws.readyState, 1);
+      // Two in a row end it, as before.
+      await assert.rejects(wrong("second"));
+      assert.deepEqual(actions, []);
+    }
 });
-test("Gemini rejects an unknown effect before the first action", async (t) => {
-  const { bot, actions, errors } = setup(t);
-  const ws = await start(bot);
-  await bot.ask("test");
-  const steps = [{ action: "click", effect: "unknown" }];
-  ws.message({
-    toolCall: {
-      functionCalls: [call, { ...call, id: "two", args: { steps } }],
-    },
-  });
-  await flush();
-  assert.deepEqual(actions, []);
-  assert.match(errors[0], /invalid response/);
+test("silence after a plan that didn't run is never called done", async (t) => {
+  const { bot, answers, errors } = setup(t, "routerlive");
+  await start(bot);
+  await bot.ask("Open Blender");
+  const steps = [{ action: "open", text: "Blender", effect: "none" }];
+  await bot.receive({ calls: [{ ...call, args: { steps } }] });
+  await bot.receive({ done: true });
+  assert.deepEqual([answers, errors], [["Paused. Ask to continue."], []]);
 });
 test("Windows typing pauses spare the live deadline only during input", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -800,6 +818,75 @@ test("Gemini Live keeps other close reasons private and ignores a late rejection
   await pending;
   assert.deepEqual(errors, []);
 });
+// What Google really sends when it ends a conversation, as developers report it.
+test("Gemini Live tells a used-up quota and a failing service from a lost connection", async (t) => {
+  const quota =
+    "You exceeded your current quota, please check your plan and billing details.";
+  for (const [code, reason, id] of [
+    [1011, quota, "limit"],
+    [1011, "Resource has been exhausted (e.g. check quota).", "limit"],
+    [1011, "Your prepayment credits are depleted.", "limit"],
+    [1011, "Internal error encountered.", "failed"],
+    [1011, "The service is currently unavailable.", "failed"],
+    [1007, "Request contains an invalid argument.", "failed"],
+    [1008, "Operation is not implemented, or supported, or enabled.", "failed"],
+    [1008, "BidiGenerateContent session not found or expired", "failed"],
+    [1007, "API key not valid. Please pass a valid API key.", "key"],
+    [1008, "Your project has been denied access.", "key"],
+    [1008, "", "key"],
+    [1001, "", "failed"],
+    // Nobody said goodbye.
+    [1006, "", "offline"],
+    [undefined, undefined, "offline"],
+  ])
+    for (const provider of ["gemini", "routerlive"]) {
+      const { bot, errors } = setup(t, provider);
+      const ws = await start(bot);
+      ws.emit("close", code, reason && Buffer.from(reason));
+      assert.equal(errors.length, 1);
+      assert(!reason || !errors[0].includes(reason), "it stays private");
+      for (const locale of ["en", "ko", "zh-Hans", "zh-Hant"]) {
+        const tr = (text, values) => translate(locale, text, values);
+        const page = trouble(errors[0], { connection: provider, tr });
+        assert.equal(page.id, id, `${code} ${reason}`);
+        if (locale !== "en") assert.doesNotMatch(page.text, /Try again|Check/);
+      }
+    }
+});
+test("an error during a Gemini Live request is a limit only if it says so", async (t) => {
+  const failed = (error) => ({
+    type: "response.done",
+    response: { status: "failed", status_details: { error } },
+  });
+  for (const [provider, event, id] of [
+    ["routerlive", { type: "error", error: { code: 429 } }, "limit"],
+    [
+      "routerlive",
+      { type: "error", error: { code: "insufficient_quota" } },
+      "limit",
+    ],
+    ["routerlive", failed({ code: "rate_limit_exceeded" }), "limit"],
+    [
+      "routerlive",
+      { type: "error", error: { type: "server_error", message: "Oops" } },
+      "failed",
+    ],
+    ["routerlive", { type: "error" }, "failed"],
+    ["routerlive", failed(), "failed"],
+    ["gemini", { error: { code: 429, status: "RESOURCE_EXHAUSTED" } }, "limit"],
+    ["gemini", { error: { code: 500, message: "Internal" } }, "failed"],
+  ]) {
+    const { bot, errors } = setup(t, provider);
+    const ws = await start(bot);
+    ws.message(event);
+    const page = trouble(errors[0], {
+      connection: provider,
+      tr: (text) => text,
+    });
+    assert.equal(page.id, id, JSON.stringify(event));
+    assert.equal(page.right.act, id === "limit" ? "setup:ai" : "retry");
+  }
+});
 test("Gemini Live keeps key guidance for authentication failures", async (t) => {
   for (const provider of ["gemini", "routerlive"]) {
     for (const statusCode of [401, 403]) {
@@ -1056,10 +1143,7 @@ test("a fresh tool ID cannot repeat a desktop input within a turn, but the next 
   await scroll("a", step);
   await scroll("b", { dy: 600, action: "scroll", effect: "none" });
   assert.equal(actions.length, 1);
-  assert.match(
-    ws.sent.at(-1).toolResponse.functionResponses[0].response.output,
-    /duplicate was skipped/,
-  );
+  assert.match(results(ws)[0].response.output, /duplicate was skipped/);
   await scroll("c", step);
   assert.equal(actions.length, 1);
   assert.match(answers.at(-1), /Paused/);
@@ -1089,8 +1173,7 @@ test("an input that wasn't sent can follow again, and a built-in one is never ca
     });
     await flush();
   };
-  const output = () =>
-    ws.sent.at(-1).toolResponse.functionResponses[0].response.output;
+  const output = () => results(ws)[0].response.output;
   await bot.ask("Open the second result");
   const click = { action: "click", effect: "none", x: 500, y: 500 };
   await call("a", click);
@@ -1103,8 +1186,13 @@ test("an input that wasn't sent can follow again, and a built-in one is never ca
   assert.equal(actions.length, 2);
   assert.match(output(), /duplicate was skipped/);
   // The first one closes the turn that sent the call.
-  for (let i = 0; i < 2; i++)
-    ws.message({ serverContent: { turnComplete: true } });
+  ws.message({ serverContent: { turnComplete: true } });
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: "It’s open." },
+      turnComplete: true,
+    },
+  });
 
   sent = false;
   answers.length = 0;
@@ -1142,10 +1230,7 @@ test("a final scroll transcript corrects direction, then closes the turn without
   await flush();
   assert.deepEqual(actions, [[{ action: "scroll", dy: -600 }]]);
   assert.deepEqual(answers, ["Done"]);
-  assert.equal(
-    ws.sent.at(-1).toolResponse.functionResponses[0].scheduling,
-    "SILENT",
-  );
+  assert.equal(results(ws)[0].scheduling, "SILENT");
   ws.message({ toolCall: { functionCalls: [{ ...scroll, id: "later" }] } });
   assert.equal(actions.length, 1);
 });
@@ -1427,7 +1512,7 @@ test("Gemini hears which part of a repeated plan is still missing", async (t) =>
       toolCall: { functionCalls: [{ id, name: "desktop", args: { steps } }] },
     });
     for (let i = 0; i < 20; i++) await flush();
-    return ws.sent.at(-1).toolResponse.functionResponses[0].response.output;
+    return results(ws)[0].response.output;
   };
   const both = [click(100), click(900)];
   assert.match(await call("one", both), /Step 2 and later were not sent/);
@@ -1437,6 +1522,40 @@ test("Gemini hears which part of a repeated plan is still missing", async (t) =>
   // Now all of it ran.
   assert.match(await call("four", [click(900)]), /already ran.* Stop/);
   assert.deepEqual([ran.length, answers, errors], [2, [], []]);
+});
+
+test("every plan that Gemini can use earns another chance, and nothing goes out twice", async (t) => {
+  const click = (x) => [{ action: "click", x, y: 100, effect: "none" }];
+  const ran = [];
+  const { bot, answers, errors } = setup(t, "gemini", {
+    bind: () => async (steps) => void ran.push(steps[0].x),
+  });
+  const ws = await start(bot);
+  await bot.ask("Tick the boxes");
+  let id = 0;
+  const send = async (steps) => {
+    const from = ws.sent.length;
+    ws.message({
+      toolCall: {
+        functionCalls: [{ id: "c" + ++id, name: "desktop", args: { steps } }],
+      },
+    });
+    for (let i = 0; i < 20; i++) await flush();
+    if (ws.sent.length > from) return results(ws)[0].response.output;
+  };
+  const wrong = [{ action: "open", text: "Blender", effect: "none" }];
+  for (const x of [100, 300, 500]) {
+    assert.match(await send(wrong), /^Nothing ran\. Unsupported app\./);
+    assert.equal(await send(click(x)), "Executed");
+  }
+  // It still knows what ran before the mistake.
+  await send(wrong);
+  assert.match(await send(click(500)), /already ran/);
+  assert.deepEqual([ran, answers, errors], [[100, 300, 500], [], []]);
+  await send(wrong);
+  await send(wrong);
+  assert.deepEqual([ran.length, errors], [3, ["Unsupported app"]]);
+  assert.equal(ws.readyState, 3);
 });
 
 test("a call that Gemini sends while another one runs is answered, not sent", async (t) => {
@@ -1493,4 +1612,141 @@ test("a call that Gemini sends while another one runs is answered, not sent", as
     for (let i = 0; i < 20; i++) await flush();
     assert.equal(ran.length, 2);
   }
+});
+
+test("the picture after a step can cut Gemini off, but that is nobody speaking", async (t) => {
+  const run = async () => {
+    const all = setup(t);
+    const ws = await start(all.bot);
+    await all.bot.ask("Open the report");
+    ws.message({ serverContent: { outputTranscription: { text: "I’ll op" } } });
+    ws.message({ toolCall: { functionCalls: [call] } });
+    await flush();
+    assert.equal(all.actions.length, 1);
+    return { ...all, ws };
+  };
+  const { ws, answers, errors, cancelled } = await run();
+  ws.message({ serverContent: { interrupted: true } });
+  ws.message({ serverContent: { turnComplete: true } });
+  assert.deepEqual([answers, cancelled()], [[], 0]);
+  ws.message({
+    serverContent: { outputTranscription: { text: "It’s open." } },
+  });
+  ws.message({ serverContent: { turnComplete: true } });
+  assert.deepEqual([answers, errors], [["It’s open."], []]);
+
+  // Somebody who speaks still stops it, also in that moment.
+  const spoken = await run();
+  spoken.ws.message({ voiceActivity: { type: "ACTIVITY_START" } });
+  assert.deepEqual([spoken.answers, spoken.cancelled()], [["Listening…"], 1]);
+  const later = await run();
+  later.ws.message({ serverContent: { turnComplete: true } });
+  later.ws.message({ serverContent: { interrupted: true } });
+  assert.deepEqual([later.answers, later.cancelled()], [["Listening…"], 1]);
+});
+
+test("a lost Gemini answer is asked for again, at most twice, and never called done", async (t) => {
+  const views = [blue, red, red];
+  let missed = 0;
+  const { bot, actions, answers, errors } = setup(t, "gemini", {
+    frame: async () => views.shift() ?? blue,
+    missed: () => missed++,
+  });
+  const ws = await start(bot);
+  const lost = async () => {
+    ws.message({ serverContent: { turnComplete: true } });
+    await flush();
+  };
+  await bot.ask("Open the report");
+  assert.equal(picture(ws), "Ymx1ZQ==");
+  const asked = ws.sent.length;
+  await lost();
+  assert.equal(ws.sent.length, asked + 1);
+  assert.equal(picture(ws), "cmVk", "It looks again first");
+  assert.equal(
+    ws.sent.at(-1).clientContent.turns[0].parts[1].text,
+    "Open the report",
+  );
+  // The second answer has a step in it, and the one after that is lost too.
+  ws.message({ toolCall: { functionCalls: [call] } });
+  await flush();
+  await lost();
+  const next = ws.sent.at(-1);
+  assert.deepEqual(answers, []);
+  await lost();
+  assert.deepEqual(
+    ws.sent.at(-1).clientContent.turns[0].parts[1],
+    next.clientContent.turns[0].parts[1],
+    "It never hears the whole request again after a step",
+  );
+  await lost();
+  assert.deepEqual(answers, []);
+  await lost();
+  assert.deepEqual(answers, ["Paused. Ask to continue."]);
+  assert.equal(actions.length, 1);
+
+  await bot.ask("Open the report");
+  for (let i = 0; i < 3; i++) await lost();
+  assert.deepEqual([missed, answers.length, errors], [1, 1, []]);
+  assert.equal(bot.turn, null);
+});
+
+test("a lost answer to a spoken request is asked for again, but noise isn't", async (t) => {
+  let view = blue;
+  const missed = [],
+    bound = [];
+  const { bot, answers, errors } = setup(t, "gemini", {
+    frame: async () => view,
+    missed: (quiet) => missed.push(quiet),
+    observe: async () => "",
+    bind: (frame) => async () => void bound.push(frame),
+  });
+  const ws = await start(bot);
+  bot.audio(Buffer.alloc(640));
+  await flush();
+  const lost = async () => {
+    ws.message({ serverContent: { turnComplete: true } });
+    await flush();
+  };
+  ws.message({ voiceActivity: { type: "ACTIVITY_END" } });
+  const sent = ws.sent.length;
+  await lost();
+  assert.deepEqual([ws.sent.length, missed, answers], [sent, [true], []]);
+
+  ws.message({
+    serverContent: { inputTranscription: { text: "Open the report." } },
+  });
+  ws.message({ voiceActivity: { type: "ACTIVITY_END" } });
+  view = red;
+  await lost();
+  assert.equal(picture(ws), "cmVk");
+  // The transcript can be wrong, so it stays out of what's asked.
+  assert(!JSON.stringify(ws.sent.at(-1)).includes("report"));
+  const click = { action: "click", effect: "none", x: 500, y: 500 };
+  ws.message({
+    toolCall: { functionCalls: [{ ...call, args: { steps: [click] } }] },
+  });
+  await flush();
+  assert.deepEqual(bound, [red], "The click belongs to the newer picture");
+  assert.deepEqual([missed, answers, errors], [[true], [], []]);
+});
+
+test("Gemini pauses after 20 rounds instead of calling it a failure", async (t) => {
+  const { bot, actions, errors } = setup(t);
+  const ws = await start(bot);
+  await bot.ask("Play the game");
+  for (let i = 0; i <= 20; i++) {
+    const steps = [{ action: "click", effect: "none", x: i, y: 5 }];
+    ws.message({
+      toolCall: {
+        functionCalls: [{ ...call, id: "call-" + i, args: { steps } }],
+      },
+    });
+    await flush();
+    await flush();
+    ws.message({ serverContent: { turnComplete: true } });
+    await flush();
+  }
+  assert.equal(actions.length, 20);
+  assert.deepEqual(errors, [longPause]);
 });

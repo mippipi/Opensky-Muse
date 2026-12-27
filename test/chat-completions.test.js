@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { CustomGateway } = require("../app/vercel");
 const { translate } = require("../app/i18n");
+const { longPause } = require("../app/commands");
 
 function makeClient(request, errors) {
   return new CustomGateway(
@@ -138,7 +139,7 @@ test("malformed tool call arguments report clean errors instead of raw TypeError
   );
   await makeClient(async () => toolResponse("null"), errors).ask("Scroll down");
   assert.equal(errors[0], "Invalid tool arguments from Custom gateway.");
-  assert.match(errors[1], /Expected 1–8 actions/);
+  assert.equal(errors[1], "Invalid tool arguments from Custom gateway.");
 });
 
 test("a truncated JSON tool reply cannot dispatch actions or capture a follow-up frame", async () => {
@@ -527,7 +528,7 @@ test("an AI that does the same thing over and over is stopped", async () => {
     client.done = (text) => done.push(text);
     await client.ask("Add milk and bananas to my cart");
     assert.equal(acted.length, runs);
-    if (runs === 20) assert.deepEqual(errors, ["Paused after 20 steps."]);
+    if (runs === 20) assert.deepEqual(errors, [longPause]);
     else {
       assert.deepEqual(errors, []);
       assert.match(done[0], unsure);
@@ -559,4 +560,202 @@ test("steps that weren’t sent don’t count as repeated", async () => {
   await client.ask("Skip four songs");
   assert.equal(ran, 4);
   assert.deepEqual(done, ["Done."]);
+});
+
+test("history replays reasoning_content from thinking models between tasks", async () => {
+  const sent = [],
+    answers = [];
+  const client = makeClient(async (_, { body }) => {
+    sent.push(JSON.parse(body).messages);
+    return Response.json({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: "Opened Notepad.",
+            reasoning_content: "The user wants Notepad again.",
+          },
+        },
+      ],
+    });
+  }, []);
+  client.done = (text) => answers.push(text);
+  await client.ask("Open Notepad.");
+  await client.ask("Open the second task.");
+  assert.deepEqual(answers, ["Opened Notepad.", "Opened Notepad."]);
+  const replayed = sent[1].find(
+    (message) =>
+      message.role === "assistant" && message.content === "Opened Notepad.",
+  );
+  assert.ok(replayed, "the first answer is remembered");
+  assert.equal(replayed.reasoning_content, "The user wants Notepad again.");
+});
+
+test("a stopped request keeps a thinking model's conversation complete", async () => {
+  let asked = 0,
+    sent;
+  const client = makeClient(async (_, { body }) => {
+    sent = JSON.parse(body).messages;
+    if (++asked === 2) client.interrupt();
+    return Response.json({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: "Done.",
+            reasoning_content: "Thought " + asked,
+          },
+        },
+      ],
+    });
+  }, []);
+  client.done = client.cancel = () => {};
+  for (const text of ["Open Notes.", "Close it.", "Open it again."])
+    await client.ask(text);
+  assert.deepEqual(
+    sent
+      .filter(({ role }) => role === "assistant")
+      .map((message) => message.reasoning_content),
+    ["Thought 1", ""],
+  );
+});
+
+test("remembered history without reasoning_content keeps its exact shape", async () => {
+  const sent = [];
+  const client = makeClient(async (_, { body }) => {
+    sent.push(JSON.parse(body).messages);
+    return Response.json({
+      choices: [{ message: { role: "assistant", content: "Done." } }],
+    });
+  }, []);
+  client.done = () => {};
+  await client.ask("Open Notepad.");
+  await client.ask("Open the second task.");
+  const remembered = sent[1].find(
+    (message) => message.role === "assistant" && message.content === "Done.",
+  );
+  assert.ok(remembered, "the first answer is remembered");
+  assert.deepEqual(remembered, { role: "assistant", content: "Done." });
+});
+
+// Ask with a list of replies. Each one is a message and how it finished.
+async function answered(replies, { streamed, onRequest, text = "Click Save" }) {
+  const log = { errors: [], acts: [], done: [], sent: [], frames: 0 };
+  const client = makeClient(async (_, { body }) => {
+    log.sent.push(JSON.parse(body).messages.at(-1).content);
+    onRequest?.(client, log);
+    const [message, finish_reason] = replies.shift();
+    if (!streamed)
+      return Response.json({ choices: [{ message, finish_reason }] });
+    const tool_calls = message.tool_calls?.map((c, index) => ({ ...c, index }));
+    const delta = { ...message, tool_calls };
+    const event = { choices: [{ index: 0, delta, finish_reason }] };
+    return new Response(`data: ${JSON.stringify(event)}\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    });
+  }, log.errors);
+  client.frame = async () => "screen-" + ++log.frames;
+  client.act = async ([{ x }]) => void log.acts.push(x);
+  client.done = (answer) => log.done.push(answer);
+  await client.ask(text);
+  return log;
+}
+const clickAt = (x) =>
+  JSON.stringify({ steps: [{ action: "click", x, y: 250, effect: "none" }] });
+const planned = (id, args, name = "desktop") => [
+  {
+    tool_calls: [{ id, type: "function", function: { name, arguments: args } }],
+  },
+  "tool_calls",
+];
+const cutOff = ([message]) => [message, "length"];
+const unusable = {
+  "an answer that was cut off": () => cutOff([{ content: "private words" }]),
+  "a plan that was cut off": (id) => cutOff(planned(id, clickAt(5))),
+  "broken arguments": (id) => planned(id, '{"steps":[private words'),
+  "arguments that are a list": (id) => planned(id, "[]"),
+  "an unknown tool": (id) => planned(id, clickAt(5), "shell"),
+  "a position outside the screen": (id) => planned(id, clickAt(1920)),
+  // It would land wherever the person's mouse is.
+  "a click that only names its target": (id) =>
+    planned(id, '{"steps":[{"action":"click","text":"Save","effect":"none"}]}'),
+  "an empty answer": () => [{ content: "" }, "stop"],
+};
+for (const streamed of [false, true]) {
+  const way = streamed ? "as a stream" : "in one piece";
+  test(`every unusable reply can be corrected, but not twice in a row (${way})`, async () => {
+    for (const [why, wrong] of Object.entries(unusable)) {
+      const right = [100, 300, 500];
+      const replies = right.flatMap((x) => [
+        wrong("wrong-" + x),
+        planned("right-" + x, clickAt(x)),
+      ]);
+      const saved = [{ content: "Saved" }, "stop"];
+      const log = await answered([...replies, saved], { streamed });
+      const { errors, acts, done } = log;
+      assert.deepEqual([errors, acts, done], [[], right, ["Saved"]], why);
+      // It hears why, on the same screen, and never what it sent.
+      assert.deepEqual(log.sent[1].slice(0, -1), log.sent[0], why);
+      assert.match(
+        log.sent[1].at(-1).text,
+        /^Nothing ran in your last call\. ./,
+      );
+      assert.doesNotMatch(JSON.stringify(log.sent), /private words/);
+
+      for (const before of [[], [planned("first", clickAt(100))]]) {
+        const twice = await answered(
+          [...before, wrong("a"), wrong("b"), saved],
+          {
+            streamed,
+          },
+        );
+        assert.equal(twice.sent.length, before.length + 2, why);
+        assert.deepEqual(twice.acts, before.length ? [100] : [], why);
+        // Silence after a step that worked can mean that the AI is finished.
+        if (before.length && why === "an empty answer") {
+          assert.deepEqual([twice.errors, twice.done.length], [[], 1]);
+          assert.match(twice.done[0], /can’t tell if it’s finished/);
+          continue;
+        }
+        assert.equal(twice.errors.length, 1, why);
+        assert.deepEqual(twice.done, [], why);
+      }
+    }
+  });
+
+  test(`a filtered reply, a used call ID and Stop end the request at once (${way})`, async () => {
+    const first = () => planned("first", clickAt(100));
+    for (const [bad, expected] of [
+      [[{ content: "private words" }, "content_filter"], /invalid response/],
+      [
+        [planned("new", clickAt(5))[0], "content_filter"],
+        /invalid response|Unsupported tool request/,
+      ],
+      [planned("first", clickAt(5)), /Duplicate tool request/],
+      [planned("first", clickAt(1920)), /Duplicate tool request/],
+    ]) {
+      const log = await answered([first(), bad], { streamed });
+      assert.deepEqual([log.sent.length, log.acts], [2, [100]]);
+      assert.equal(log.errors.length, 1);
+      assert.match(log.errors[0], expected);
+    }
+    for (const wrong of Object.values(unusable)) {
+      const log = await answered([first(), wrong("late"), first()], {
+        streamed,
+        onRequest: (client, { sent }) =>
+          sent.length === 2 && client.interrupt(),
+      });
+      assert.deepEqual([log.sent.length, log.acts], [2, [100]]);
+      assert.deepEqual([log.errors, log.done], [[], []]);
+    }
+  });
+}
+
+test("corrections count toward the 20 rounds, however many there are", async () => {
+  const replies = Array.from({ length: 21 }, (_, i) =>
+    planned("call-" + i, clickAt(i % 2 ? i * 40 : 1920)),
+  );
+  const log = await answered(replies, { text: "Play the game" });
+  assert.deepEqual([log.sent.length, log.acts.length], [20, 10]);
+  assert.deepEqual(log.errors, [longPause]);
 });

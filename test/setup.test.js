@@ -417,6 +417,24 @@ test("a connection that keeps bringing next to nothing doesn't go on forever", a
   assert.equal(calls, 5);
 });
 
+test("a download whose server can’t be verified says so at once", async (t) => {
+  const file = path.join(folder(t), "model");
+  let calls = 0;
+  await assert.rejects(
+    download(item, file, {
+      delay: async () => {},
+      request: async () => {
+        if (++calls === 1) return reply(body.subarray(0, 100));
+        const cause = { code: "SELF_SIGNED_CERT_IN_CHAIN" };
+        throw Object.assign(TypeError("fetch failed"), { cause });
+      },
+    }),
+    { kind: "certificate" },
+  );
+  assert.equal(calls, 2, "trying again can’t help");
+  assert.equal(fs.statSync(file + ".part").size, 100);
+});
+
 test("cancelling while a download waits to carry on ends it", async (t) => {
   const controller = new AbortController();
   let calls = 0;
@@ -546,7 +564,7 @@ for (const [platform, arch, target, ext] of [
                   fs.writeFileSync(archive, source);
                 },
               }
-            : require(name),
+            : require(name.replace(/^\.\//, "../app/")),
         { platform, arch },
       );
       const { useConnectorFolder, installConnector, connectorPath } =
@@ -759,15 +777,67 @@ test("every problem names a way forward", () => {
     ["Check your microphone", "openai", "microphone", "mic"],
     ["Allow Accessibility in Settings", "openai", "access", "setup:access"],
     ["Sign in with ChatGPT", "chatgpt", "signedOut", "setup:chatgpt"],
+    [
+      "This model needs a newer Codex CLI. Update Codex and try again.",
+      "chatgpt",
+      "outdated",
+      "setup:chatgpt",
+    ],
     ["usage limit reached", "chatgpt", "limit", "setup:ai"],
     ["Check your OpenAI API key.", "openai", "key", "setup:key"],
     ["fetch failed", "openai", "offline", "retry"],
+    // The service answered, or took the request and then didn't. Neither the
+    // internet nor the key has to do with it.
+    ["OpenAI returned 503.", "openai", "failed", "retry"],
+    ["Custom gateway returned 500.", "custom", "failed", "retry"],
+    ["{provider} timed out. Try again.", "deepseek", "failed", "retry"],
+    ["{provider} timed out. Try again.", "custom", "server", "retry"],
+    [
+      "OpenAI Realtime is temporarily unavailable. Try again shortly.",
+      "api",
+      "failed",
+      "retry",
+    ],
+    ["OpenAI Realtime refused the connection.", "api", "failed", "retry"],
+    [
+      "Gemini Live is temporarily unavailable. Try again shortly.",
+      "gemini",
+      "failed",
+      "retry",
+    ],
+    ["Gemini Live refused the connection (500).", "gemini", "failed", "retry"],
+    [
+      "Gemini Live timed out. Start again to retry.",
+      "routerlive",
+      "failed",
+      "retry",
+    ],
+    ["Codex timed out during turn/start", "chatgpt", "failed", "retry"],
+    // Here, nothing got through.
+    ["Gemini Live connection timed out.", "gemini", "offline", "retry"],
+    [
+      "OpenAI Realtime connection timed out. Try again.",
+      "api",
+      "offline",
+      "retry",
+    ],
     ["fetch failed", "custom", "server", "retry"],
     ["fetch failed", "here", "onDevice", "retry"],
     ["Local server timed out", "here", "onDevice", "retry"],
     ["Connection refused", "here", "onDevice", "retry"],
     ["Download timed out", "here", "missing", "setup:local"],
     ["The local model is still downloading.", "here", "missing", "setup:local"],
+    // What the AI did wrong is for the AI. People get normal words.
+    ["Invalid region", "here", "unusable", "retry"],
+    ["Expected 1–8 actions", "chatgpt", "unusable", "retry"],
+    ["Expected 1–20 workflow steps.", "chatgpt", "other", "retry"],
+    // This can also be what somebody asked for.
+    ["Unsupported app", "custom", "impossible", "retry"],
+    ["The model sent an invalid response.", "openai", "unusable", "retry"],
+    ["No answer from this model.", "openrouter", "unusable", "retry"],
+    ["Invalid Gemini Live tool call.", "gemini", "unusable", "retry"],
+    ["Missing screen image.", "chatgpt", "unseen", "retry"],
+    ["No screen image from the desktop.", "here", "unseen", "retry"],
     ["Something else", "openai", "other", "retry"],
   ]) {
     const page = ask(message, connection);
@@ -779,6 +849,55 @@ test("every problem names a way forward", () => {
   // After “no”, trying again asks the question again. It never just acts.
   assert.equal(unanswered("no", "send", tr).title, "Not sent");
   assert.equal(unanswered("timeout", "pay", tr).right.act, "carry");
+});
+
+test("a certificate that can’t be verified isn’t shown as a lost connection", () => {
+  const { tables } = require("../app/i18n");
+  const messages = Object.keys(tables.ko).filter((text) =>
+    text.includes("server certificate"),
+  );
+  assert.equal(messages.length, 3);
+  for (const original of messages)
+    for (const connection of ["openai", "gemini", "openrouter", "custom"])
+      for (const text of [original, tables.ko[original]]) {
+        const message = text.replace("{provider}", "Example");
+        const options = { connection, platform: "linux", tr, original };
+        const page = trouble(message, options);
+        assert.equal(page.text, message, connection);
+        assert.equal(page.right.act, "retry");
+      }
+});
+
+test("a problem with your own server is worded for it in every language", () => {
+  const { tables, translate } = require("../app/i18n");
+  for (const locale of ["en", ...Object.keys(tables)]) {
+    const tr = (text, values) => translate(locale, text, values);
+    const ask = (message) =>
+      trouble(message, { connection: "custom", platform: "linux", tr });
+    for (const message of [
+      "Custom gateway rate limit reached. Try again shortly.",
+      "Custom gateway needs more credits.",
+    ]) {
+      const { title, text } = ask(message);
+      assert.equal(title, tr("Your server reached its limit"));
+      assert.equal(
+        text,
+        tr(
+          "Check your credit there, or try again soon. Quick commands still work.",
+        ),
+      );
+    }
+    assert.equal(
+      ask("Custom gateway returned 503.").text,
+      tr("{service} isn’t answering. Try again soon.", {
+        service: tr("Your server"),
+      }),
+    );
+    assert.equal(
+      ask("Check your Custom gateway API key.").title,
+      tr("{service} didn’t accept your key", { service: tr("Your server") }),
+    );
+  }
 });
 
 test("a window can only store the settings it is meant to change", () => {

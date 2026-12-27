@@ -5,12 +5,23 @@ const {
   local,
   modelTool,
   modelSteps,
+  planAgain,
+  InvalidPlan,
   oneAtATime,
+  maxRounds,
+  longPause,
 } = require("./commands");
 const { matchLabel, readWords } = require("./pointing");
 const { isLoud } = require("./speech");
-const { google, router } = require("./gemini-wire");
+const {
+  google,
+  router,
+  usedUp,
+  nextStep,
+  spokenAgain,
+} = require("./gemini-wire");
 const { liveModels } = require("./providers");
+const { untrusted } = require("./certificates");
 const { googleLocationError } = require("./trouble");
 const { ProxiedSocket } = require("./proxy");
 
@@ -34,6 +45,8 @@ function finalReply({ reply, written, splits }) {
 // Before the socket opens, a transport error says nothing about the API key.
 // Match only known codes. The error text can contain a credential or URL.
 function openingFailure(code) {
+  if (untrusted(code))
+    return "Could not verify the Gemini Live server certificate. Check your device clock or contact your network administrator.";
   switch (code) {
     case "ECONNREFUSED":
       return "The Gemini Live connection was refused. Check your network or proxy settings.";
@@ -41,22 +54,24 @@ function openingFailure(code) {
     case "EHOSTUNREACH":
     case "ENETDOWN":
       return "Could not reach Gemini Live. Check your network or proxy settings.";
-    case "CERT_NOT_YET_VALID":
-    case "CERT_HAS_EXPIRED":
-    case "CERT_REVOKED":
-    case "CERT_UNTRUSTED":
-    case "CERT_REJECTED":
-    case "CERT_SIGNATURE_FAILURE":
-    case "DEPTH_ZERO_SELF_SIGNED_CERT":
-    case "SELF_SIGNED_CERT_IN_CHAIN":
-    case "UNABLE_TO_GET_ISSUER_CERT":
-    case "UNABLE_TO_GET_ISSUER_CERT_LOCALLY":
-    case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
-    case "ERR_TLS_CERT_ALTNAME_INVALID":
-      return "Could not verify the Gemini Live server certificate. Check your device clock or contact your network administrator.";
     default:
       return "Gemini Live connection failed. Try again.";
   }
+}
+
+const limitReached = "Gemini Live rate limit reached. Try again shortly.";
+const stopped = "Gemini Live stopped. Try again soon.";
+// Why a conversation ended. A used-up quota comes with the same code as any
+// other failure at Google, so only the reason tells them apart.
+function ending(code, reason, model) {
+  if (usedUp(reason)) return limitReached;
+  const refused = code === 1007 || code === 1008;
+  if (refused && !/invalid argument|not implemented|session not/i.test(reason))
+    return "Check your API key and access to " + model + ".";
+  // 1006 means that the connection broke off without a word.
+  return code && code !== 1006
+    ? stopped
+    : "Gemini Live disconnected. Start again to reconnect.";
 }
 
 // One capture at a time. Skip unchanged background frames.
@@ -238,7 +253,7 @@ class Gemini {
             401: "Check your Gemini Live provider key.",
             402: "OpenRouter needs more credits.",
             403: "Check your API key and access to this Live model.",
-            429: "Gemini Live rate limit reached. Try again shortly.",
+            429: limitReached,
             503: "Gemini Live is temporarily unavailable. Try again shortly.",
           }[res.statusCode] ||
             "Gemini Live refused the connection (" + res.statusCode + ").",
@@ -250,11 +265,7 @@ class Gemini {
           const message = googleLocationError(reason?.toString());
           if (message) return fail(this.tr?.(message) ?? message);
         }
-        fail(
-          code === 1008 || code === 1007
-            ? "Check your API key and access to " + this.model + "."
-            : "Gemini Live disconnected. Start again to reconnect.",
-        );
+        fail(ending(code, String(reason ?? ""), this.model));
       });
       ws.on("message", (data) => {
         if (!current()) return;
@@ -264,10 +275,7 @@ class Gemini {
         } catch {
           return fail("Invalid Gemini Live message.");
         }
-        if (event.error)
-          return fail(
-            "Gemini Live request failed. Check model access and quota.",
-          );
+        if (event.error) return fail(event.limit ? limitReached : stopped);
         if (event.setup) return setup();
         if (event.ready && !this.ready) {
           clearTimeout(this.timeout);
@@ -321,6 +329,7 @@ class Gemini {
     this.turn?.controller.abort();
     const turn = (this.turn = {
       rounds: 0,
+      again: 0,
       reply: "",
       controller: new AbortController(),
     });
@@ -367,6 +376,7 @@ class Gemini {
     turn.invoke = this.bind?.(frame);
     turn.observed = true;
     turn.preparing = false;
+    turn.asked = text;
     for (const message of this.wire.text(
       hint ? hint + "\n" + text : text,
       data,
@@ -419,6 +429,13 @@ class Gemini {
     }
     if (e.cost != null) this.cost?.(e.cost);
     if (e.started) this.speaking = true;
+    // The picture after a step can cut Google off in the middle of a sentence.
+    // Nobody spoke then, and the answer to that picture is still to come.
+    if (e.interrupted && !e.started && this.turn?.handed) {
+      this.turn.reply = "";
+      this.turn.written = this.turn.splits = undefined;
+      return;
+    }
     if (
       e.started ||
       e.interrupted ||
@@ -447,6 +464,7 @@ class Gemini {
         : e.transcript;
       this.expect(turn, turn.heard);
     }
+    if (e.delta || e.visible || e.calls?.length) turn.answered = true;
     if (e.visible && turn.written !== null) {
       const text = (turn.written ?? "") + e.visible;
       turn.written = text.length <= spacingLimit ? text : null;
@@ -468,16 +486,49 @@ class Gemini {
       // Native NON_BLOCKING tools close the originating model turn before
       // generating a follow-up. The router folds the calls into response.done.
       if (turn.toolTurn) {
-        turn.toolTurn = false;
+        turn.toolTurn = turn.handed = turn.answered = false;
         return;
       }
       if (turn.pending) return;
+      // Google sometimes loses a whole answer, even one with a step in it.
+      // It sent nothing to do then, so it can decide again on a new picture.
+      const lost = this.direct && !turn.answered;
+      if (turn.heard?.trim()) turn.asked ??= spokenAgain;
+      if (lost && turn.asked && turn.again < 2) return this.again(turn);
       turn.controller.abort();
       this.turn = null;
       clearTimeout(this.timer);
-      this.done(finalReply(turn).trim() || "Done");
+      const reply = finalReply(turn).trim();
+      // Silence after a plan that didn't run doesn't mean that it's done.
+      if (!lost && (reply || !turn.corrected)) this.done(reply || "Done");
+      else if (turn.rounds) this.done("Paused. Ask to continue.");
+      // Without any words it was only a noise.
+      else this.missed(!turn.asked);
       this.renewIfIdle();
     }
+  }
+  // A new picture for the AI, with what may be shared about it.
+  async look(turn) {
+    const data = await this.screen.update(this.direct);
+    if (this.turn !== turn) return;
+    const frame = this.screen.previous;
+    const hint = this.observe && (await this.observe(frame));
+    if (this.turn !== turn) return;
+    turn.invoke = this.bind?.(frame);
+    return { data, hint };
+  }
+  async again(turn) {
+    turn.again++;
+    this.deadline(turn);
+    const view = await this.look(turn);
+    if (!view) return;
+    // The next answer is about this picture, not about the one at the start.
+    turn.observed = true;
+    turn.requestFrame = turn.requestVersion = undefined;
+    this.expect(turn, turn.heard ?? turn.asked);
+    const { hint, data } = view;
+    const text = hint ? hint + "\n" + turn.asked : turn.asked;
+    for (const message of this.wire.text(text, data)) this.send(message);
   }
   renewIfIdle() {
     if (!this.renew || this.turn || this.speaking || this.closed) return;
@@ -491,7 +542,7 @@ class Gemini {
     if (single && turn.pending) return;
     // It can also send the next call while the first one still runs. The result
     // of the first one brings the new picture.
-    if (turn.pending && this.bind && turn.rounds + calls.length <= 20) {
+    if (turn.pending && this.bind && turn.rounds + calls.length <= maxRounds) {
       const early = calls.filter(({ id }) => id && !this.seen.has(id));
       turn.rounds += early.length;
       for (const { id } of early) this.seen.add(id);
@@ -504,9 +555,10 @@ class Gemini {
         this.send(message);
       return;
     }
-    if (turn.pending || turn.rounds + calls.length > 20)
-      throw Error("Paused. Ask to continue.");
+    if (turn.pending) throw Error("Paused. Ask to continue.");
+    if (turn.rounds + calls.length > maxRounds) throw Error(longPause);
     const ids = new Set();
+    let wrong;
     const batches = calls.map((c) => {
       if (
         c.name !== "desktop" ||
@@ -517,7 +569,14 @@ class Gemini {
       )
         throw Error("Invalid Gemini Live tool call.");
       ids.add(c.id);
-      return modelSteps(c.args?.steps, this, single ? null : turn.invoke);
+      try {
+        return modelSteps(c.args?.steps, this, single ? null : turn.invoke);
+      } catch (e) {
+        // Nothing ran yet, so it can hear why and plan again, not twice in a row.
+        if (single || turn.corrected || !(e instanceof InvalidPlan)) throw e;
+        wrong ??= e;
+        return [];
+      }
     });
     if (!this.screen.previous)
       throw Error("Waiting for a screen image. Retry your request.");
@@ -545,6 +604,7 @@ class Gemini {
       (steps) => turn.invoke?.forComparison?.(steps) ?? steps,
     );
     const repeat =
+      !wrong &&
       batches.flat().some((s) => s.action !== "wait") &&
       isDeepStrictEqual(turn.previous, comparison);
     if (repeat && turn.skipped) {
@@ -554,8 +614,11 @@ class Gemini {
       this.renewIfIdle();
       return;
     }
-    turn.previous = comparison;
-    turn.skipped = repeat;
+    turn.corrected = !!wrong;
+    if (!wrong) {
+      turn.previous = comparison;
+      turn.skipped = repeat;
+    }
     turn.pending = ids;
     turn.toolTurn = this.direct;
     turn.rounds += calls.length;
@@ -573,7 +636,7 @@ class Gemini {
       }
       for (const [i, steps] of batches.entries()) {
         const later = !repeat && !single && this.bind && i > 0;
-        const skip = repeat || later || (i > 0 && single);
+        const skip = wrong || repeat || later || (i > 0 && single);
         let input = steps;
         if (!skip && turn.target && turn.reading) {
           const point = await turn.reading;
@@ -586,13 +649,15 @@ class Gemini {
         const already = turn.partly
           ? "The first part of this already ran, so nothing was sent now. Send only the rest."
           : "This action already ran. The duplicate was skipped. Stop and wait for a new request.";
-        const output = later
-          ? oneAtATime
-          : skip
-            ? already
-            : await (this.bind ? turn.invoke(input) : this.act(input));
+        const output = wrong
+          ? planAgain(wrong)
+          : later
+            ? oneAtATime
+            : skip
+              ? already
+              : await (this.bind ? turn.invoke(input) : this.act(input));
         if (this.turn !== turn) return;
-        if (turn.invoke?.unsent?.()) {
+        if (!wrong && turn.invoke?.unsent?.()) {
           // Nothing ran, so it isn't done, and the same call isn't a repeat.
           if (single) throw Error("Paused · The target changed. Ask again.");
           turn.previous = null;
@@ -604,9 +669,10 @@ class Gemini {
         });
       }
       // It can send the same again because it heard that the rest is missing.
-      turn.partly = results.some(({ response }) =>
-        /\bnot sent\b/i.test(response.output),
-      );
+      if (!wrong)
+        turn.partly = results.some(({ response }) =>
+          /\bnot sent\b/i.test(response.output),
+        );
       // The app already knows when an exact one-step request is complete.
       // Acknowledge it without asking the model to act or narrate again.
       if (single) {
@@ -620,16 +686,17 @@ class Gemini {
         return;
       }
       this.arm();
-      const data = await this.screen.update(this.direct);
-      if (this.turn !== turn) return;
-      const frame = this.screen.previous;
-      const hint = this.observe && (await this.observe(frame));
-      if (this.turn !== turn) return;
-      turn.invoke = this.bind?.(frame);
-      if (hint) results.at(-1).response.output += "\n" + hint;
+      const view = await this.look(turn);
+      if (!view) return;
+      if (view.hint) results.at(-1).response.output += "\n" + view.hint;
       turn.pending = null;
       this.deadline(turn);
-      for (const message of this.wire.results(results, data))
+      turn.answered = false;
+      turn.again = 0;
+      turn.asked = nextStep;
+      // The answer that asked for these steps may still be going on.
+      turn.handed = turn.toolTurn;
+      for (const message of this.wire.results(results, view.data))
         this.send(message);
     } catch (e) {
       if (this.turn === turn) throw e;
