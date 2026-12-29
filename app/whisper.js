@@ -2,18 +2,31 @@ const childProcess = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { existsSync } = require("node:fs");
 const { createServer } = require("node:net");
+const os = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { wave } = require("./speech");
+const { keepInMemory } = require("./windows-memory");
 
 // scripts/whisper.js builds these files for the installer.
 // The small base model is the one this fork started with. Larger models
 // (small, then large-v3-turbo) were tried for Japanese and made no
 // practical difference, so the fork went back to base: it starts and
 // transcribes faster and keeps the installer about 500 MB smaller.
+// Upstream 0.9.19 uses the small model on Apple silicon Macs; this fork
+// keeps base on every platform, so modelFor only renames the file on
+// macOS (both Mac builds share one exact file list) and never enlarges it.
 const model = "ggml-base-q5_1.bin";
 const modelDigest =
   "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898";
+const usesSmall = () => false;
+function modelFor(platform, arch) {
+  return {
+    upstream: model,
+    file: platform === "darwin" ? "ggml-model.bin" : model,
+    sha256: modelDigest,
+  };
+}
 function programs(platform, arch = process.arch) {
   if (platform !== "win32") return ["whisper-server"];
   return arch === "arm64"
@@ -27,10 +40,14 @@ const files = (platform, arch) => [
   // The Windows x64 build uses Vulkan; its loader ships beside the server
   // so a PC with no Vulkan driver can still start it on the processor.
   ...(platform === "win32" && arch !== "arm64" ? ["vulkan-1.dll"] : []),
-  model,
+  modelFor(platform, arch).file,
   "LICENSE",
 ];
 const illegalInstruction = 0xc000001d;
+// The threads wait for each other many times a second. If another program has
+// one of their processors, they all wait, so one processor stays free. On a PC
+// with four, one busy program made “Scroll down” take 9 seconds, not 1.3.
+const threads = () => Math.min(4, Math.max(1, os.availableParallelism() - 1));
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -53,13 +70,17 @@ class PackagedServer {
       arch = process.arch,
       list = programs(platform, arch),
       spawn = childProcess.spawn,
+      prioritize = os.setPriority,
+      keep = keepInMemory,
+      free = () => os.freemem() / os.totalmem(),
       request = fetch,
       timeout = 60000,
       // Windows on ARM is running the x64 app.
       translated = false,
     } = {},
   ) {
-    Object.assign(this, { dir, platform, arch, spawn, request, timeout });
+    Object.assign(this, { dir, platform, arch, spawn, prioritize, keep });
+    Object.assign(this, { free, request, timeout });
     // It would run these programs too, but several times slower than its own.
     const own = forArm(list[0]);
     this.programs =
@@ -68,6 +89,12 @@ class PackagedServer {
   // The folder it runs in.
   folder() {
     return this.dir;
+  }
+  started() {}
+  // Windows moves programs out to the disk then. A Mac counts what it could
+  // free up as used, so this says nothing there.
+  get crowded() {
+    return this.platform === "win32" && this.free() < 0.15;
   }
   // Resolves to the address of a server that has already proved it works.
   start() {
@@ -106,6 +133,7 @@ class PackagedServer {
       stdio: ["pipe", "ignore", "ignore"],
     });
     this.child = child;
+    this.started(child);
     const controller = new AbortController();
     const exited = new Promise((_, reject) => {
       const end = (error) => {
@@ -136,7 +164,7 @@ class PackagedServer {
           delay(500, undefined, { signal: controller.signal }).catch(() => {}),
         ]);
       controller.abort();
-      child.kill();
+      child.kill("SIGKILL");
       if (this.child === child) this.child = null;
       throw cause;
     }
@@ -159,11 +187,20 @@ class PackagedServer {
     }
     await this.warm(url, options);
   }
+  // It runs, but doesn't answer any more or only with errors, such as after a
+  // problem with the graphics chip. That doesn't pass by itself, so the next
+  // request starts a new one. A program that hangs can ignore a polite request.
+  restart(url) {
+    if (!url || url !== this.url) return;
+    const { child } = this;
+    this.child = this.url = null;
+    child.kill("SIGKILL");
+  }
   close() {
     this.closed = true;
     this.url = null;
     this.child?.stdin?.end();
-    this.child?.kill();
+    this.child?.kill("SIGKILL");
     this.child = null;
   }
 }
@@ -175,6 +212,9 @@ class WhisperServer extends PackagedServer {
     // warming up fails, the next attempt runs on the processor instead
     // (see retry), so a PC with no usable card still gets voice.
     this.gpu = this.platform === "win32";
+  }
+  get smallModel() {
+    return usesSmall(this.platform, this.arch);
   }
   retry() {
     this.gpu = false;
@@ -189,9 +229,25 @@ class WhisperServer extends PackagedServer {
     // characters outside the Windows code page, like some account names.
     return [
       ["--host", "127.0.0.1", "--port", String(port)],
-      ["--request-path", path, "--model", model],
+      ["--threads", String(threads())],
+      [
+        "--request-path",
+        path,
+        "--model",
+        modelFor(this.platform, this.arch).file,
+      ],
       this.gpu ? [] : ["--no-gpu"],
     ].flat();
+  }
+  // It only works while someone waits for their words. Windows would make it
+  // take turns with programs that keep every processor busy.
+  started(child) {
+    if (this.platform !== "win32") return;
+    try {
+      this.prioritize(child.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+    } catch {
+      // It’s only slower.
+    }
   }
   async warm(url, options) {
     // Transcribe silence once. This loads the graphics code on a Mac and finds
@@ -213,6 +269,13 @@ class WhisperServer extends PackagedServer {
     if (!res.ok) throw Error("Whisper returned " + res.status + ".");
     await res.arrayBuffer();
     this.inferenceMs = performance.now() - started;
+    if (this.platform !== "win32") return;
+    // Now it has everything in memory that it needs for your words.
+    try {
+      this.keep(this.child.pid);
+    } catch {
+      // It’s only slower when memory is full.
+    }
   }
 }
 module.exports = {
@@ -221,6 +284,7 @@ module.exports = {
   files,
   programs,
   forArm,
-  model,
+  model: modelFor(process.platform, process.arch).file,
+  modelFor,
   modelDigest,
 };

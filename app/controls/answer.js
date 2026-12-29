@@ -2,7 +2,7 @@
 // text on this computer, even when a live model was listening before.
 const { Speech } = require("../speech");
 const { measureAudio } = require("../wave");
-const { spokenStop } = require("../languages");
+const { once, spoken, spokenStop } = require("../languages");
 
 const bare = (text) =>
   String(text)
@@ -17,7 +17,10 @@ const refusals = ["no", "cancel", "stop", "dont", "no thanks", "dont do it"];
 function spokenAnswer(text, { yes, no }) {
   const said = bare(text);
   if (!said) return null;
-  if ([bare(no), ...refusals].includes(said) || spokenStop(text)) return false;
+  const words = once(bare(spoken(text)));
+  if ([said, words].some((s) => s === bare(no) || refusals.includes(s)))
+    return false;
+  if (spokenStop(text)) return false;
   return said === bare(yes) || said === "allow" ? true : null;
 }
 
@@ -31,10 +34,22 @@ class Answer {
     this.speech = new Speech(
       () => {},
       async (audio) => {
-        const text = await transcribe(audio, signal).catch(() => "");
+        // Automatic sometimes reads the same answer in two languages.
+        // Either reading can refuse. Both must agree to allow.
+        let first;
+        const clip = {
+          useFirstReading(text) {
+            first = spokenAnswer(text, words);
+            return first === false;
+          },
+        };
+        const text = await transcribe(audio, signal, clip).catch(() => "");
         if (signal.aborted) return;
         const result = spokenAnswer(text, words);
-        if (result !== null) answer(result);
+        if (result === null) return;
+        if (first === undefined || first === result) clip.rememberLanguage?.();
+        else if (result) return;
+        answer(result);
       },
       undefined,
       rate,

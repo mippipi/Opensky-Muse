@@ -282,10 +282,9 @@ function hyprland() {
   });
   win.on("focus", desk.barFocused);
   const visibility = desk.remap(win);
-  const remap = async (review = false) => {
+  const remap = async () => {
     assert.equal(visibility.park(), true);
-    if (review) visibility.review(true);
-    else visibility.restore();
+    visibility.restore();
     await turn();
   };
   const down = () => desk.act([{ action: "press", text: "down" }], true);
@@ -296,7 +295,7 @@ test("Hyprland waits for both a successful release and blur in either order", as
   for (const blurFirst of [false, true]) {
     const { desk, releases, blur, remap, down } = hyprland();
     await down();
-    await remap(blurFirst);
+    await remap();
     assert.equal(releases.length, 1);
     const pending = down();
     if (blurFirst) blur();
@@ -1620,4 +1619,17 @@ test("Stop during a slow X11 lookup discards its screen selection", async () => 
   assert.equal(desk.shared(), 1);
   await desk.place();
   assert.equal(desk.shared(), 2);
+});
+
+test("Enter in a Mac program without an ID is asked about, since it could be a terminal", async () => {
+  for (const [id, asked] of [
+    ["", ["press"]],
+    ["com.apple.TextEdit", []],
+  ]) {
+    const desk = desktop("darwin");
+    desk.config.reviewMode = "sensitive";
+    desk.app = { id, name: "Editor", pid: 7 };
+    await desk.act([{ ...press, effect: "none" }]);
+    assert.deepEqual(desk.approvals, asked);
+  }
 });

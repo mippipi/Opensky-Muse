@@ -1,5 +1,5 @@
 > **Muse fork (mippipi/Opensky-Muse).** This fork is based on upstream
-> Opensky 0.9.18 and adds an MCP bridge for Muse
+> Opensky 0.9.19 and adds an MCP bridge for Muse
 > (status / observe / point / act / stop). Clicking and typing through the
 > bridge need the "Allow Muse to click and type" switch in Settings, which
 > is off by default. Fork versions are 1.0.x.
@@ -40,13 +40,13 @@
 
 ## Download
 
-[Opensky 0.9.18](https://github.com/saadkamal/opensky/releases/tag/v0.9.18) · [SHA-256 checksums](https://github.com/saadkamal/opensky/releases/download/v0.9.18/SHA256SUMS) · [Build from source](#build-from-source)
+[Opensky 0.9.19](https://github.com/saadkamal/opensky/releases/tag/v0.9.19) · [SHA-256 checksums](https://github.com/saadkamal/opensky/releases/download/v0.9.19/SHA256SUMS) · [Build from source](#build-from-source)
 
 | Desktop               | Download                                                                                                                                                                                                                       | First launch                                                                                                             |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| macOS · Apple Silicon | [**Mac installer (.dmg)**](https://github.com/saadkamal/opensky/releases/download/v0.9.18/Opensky-0.9.18-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.18/Opensky-0.9.18-mac-arm64.zip)       | Open the DMG and drag Opensky to Applications.                                                                           |
-| Windows · x64         | [**Windows installer (.exe)**](https://github.com/saadkamal/opensky/releases/download/v0.9.18/Opensky-0.9.18-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.18/Opensky-0.9.18-win-x64.zip) | Run Setup. For the ZIP, extract the whole folder and open `Opensky.exe`.                                                 |
-| Linux · x64           | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.18/Opensky-0.9.18-linux-x64.AppImage) · [tar.gz](https://github.com/saadkamal/opensky/releases/download/v0.9.18/Opensky-0.9.18-linux-x64.tar.gz)        | Install the [desktop tools](docs/linux.md) and make the AppImage executable. For tar.gz, extract it and run `./opensky`. |
+| macOS · Apple Silicon | [**Mac installer (.dmg)**](https://github.com/saadkamal/opensky/releases/download/v0.9.19/Opensky-0.9.19-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.19/Opensky-0.9.19-mac-arm64.zip)       | Open the DMG and drag Opensky to Applications.                                                                           |
+| Windows · x64         | [**Windows installer (.exe)**](https://github.com/saadkamal/opensky/releases/download/v0.9.19/Opensky-0.9.19-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.19/Opensky-0.9.19-win-x64.zip) | Run Setup. For the ZIP, extract the whole folder and open `Opensky.exe`.                                                 |
+| Linux · x64           | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.19/Opensky-0.9.19-linux-x64.AppImage) · [tar.gz](https://github.com/saadkamal/opensky/releases/download/v0.9.19/Opensky-0.9.19-linux-x64.tar.gz)        | Install the [desktop tools](docs/linux.md) and make the AppImage executable. For tar.gz, extract it and run `./opensky`. |
 
 **The Mac and Windows downloads are signed.** Apple also notarized the Mac app and disk image.
 
@@ -66,7 +66,7 @@
 
 ### Updates
 
-Opensky keeps itself up to date. Once a day, it gets new versions from GitHub in the background, about 130 to 190 MB each, and installs them when you quit. If you’d rather not wait, press **Restart** when the bar says an update is ready. It never restarts by itself. Before the first check, a message tells you about this and lets you turn it off. You can change it under **Settings → More → Updates**, or choose **Check for updates** there or in the menu bar or tray.
+Opensky keeps itself up to date. Once a day, it gets new versions from GitHub in the background, about 130 to 190 MB each and about 320 MB on a Mac, and installs them when you quit. If you’d rather not wait, press **Restart** when the bar says an update is ready. It never restarts by itself. Before the first check, a message tells you about this and lets you turn it off. You can change it under **Settings → More → Updates**, or choose **Check for updates** there or in the menu bar or tray.
 
 On 0.9.0 or earlier, choose **Check for updates** once to get this. If you’re on Windows 0.6.0, quit Opensky from the tray and run the latest installer once.
 
@@ -336,10 +336,14 @@ Open **Settings → Voice** before you speak. It shows where your voice goes wit
 
 - **Your computer.** This is the default on Mac and Windows, and the only way with your own server, DeepSeek, Vercel or TrustedRouter. Your AI gets the text.
 - **A live conversation.** Your voice goes to that AI while you talk.
-- **ChatGPT.** If **Turn speech into text on this computer** is off, ChatGPT gets a voice clip of each request, provided the model understands speech. It starts off on Linux. If you turned it off in an earlier version, it stays off after an update. Turn it on to keep the sound on your computer. Linux also needs [Whisper](docs/local.md#add-voice-with-whisper) for that. Starting Whisper doesn’t turn it on for you.
+- **ChatGPT.** If **Turn speech into text on this computer** is off, ChatGPT gets a voice clip of each request, provided the model understands speech. If it doesn’t, **Settings → Voice** says so and names a model that does. The switch starts off on Linux. If you turned it off in an earlier version, it stays off after an update. Turn it on to keep the sound on your computer. Linux also needs [Whisper](docs/local.md#add-voice-with-whisper) for that. Starting Whisper doesn’t turn it on for you.
 - **OpenRouter on Linux.** If the model you picked understands speech, OpenRouter and that model’s provider get a voice clip of each request. On Mac and Windows they get the text.
 
 If speech recognition on your computer fails, voice stops. Opensky never sends the sound somewhere else instead.
+
+### Why can’t I hear Opensky?
+
+It has no voice yet. Answers appear as text in the bar, also in a live conversation such as Gemini Live. So it isn’t your speakers or your sound settings.
 
 ### Does my own server hear my voice?
 
@@ -350,6 +354,16 @@ If the transcript matches a built-in command like `scroll down`, Opensky runs it
 ### Why does my custom gateway show JSON instead of taking an action?
 
 If the bar shows `{"steps": ...}` or `</tool_call>`, the model may have written an action as plain text. Opensky displays text in `message.content` and only considers actions sent through `message.tool_calls`. In **Settings → Your AI**, choose a model that supports both images and native tool calls. If you run the gateway, check that it forwards tool calls in the Chat Completions response.
+
+### My antivirus program blocks Opensky. What should I do?
+
+Opensky reads the buttons on your screen, moves the mouse and types for you. Harmful programs can do that too, so an antivirus program can take it for one, most often right after a new version. Leave your protection on and the files where it put them.
+
+1. **Check your download.** On Windows, right-click the installer and choose **Properties → Digital Signatures**. It should say **Monstar Lab Pte Ltd**. You can also compare the [SHA-256 checksum](#download).
+2. **Report a false alarm** in your antivirus program. In Avast, for example, that’s **Quarantine → Send for analysis → False positive**. Only its maker can correct it.
+3. **[Tell us](https://github.com/saadkamal/opensky/issues/new?template=bug.yml)** the name of the alert and of the file, and what you were doing.
+
+If the signature or the checksum is different, delete the file and download Opensky again from [the official page](https://github.com/saadkamal/opensky/releases/latest).
 
 ### Can I ask Opensky to show me where to click?
 

@@ -109,6 +109,8 @@ test("Google setup blocks media until handshake and typed input starts no backgr
     "NON_BLOCKING",
   );
   assert.match(config.systemInstruction.parts[0].text, /test preferences/);
+  // It has to answer in sound, but nobody hears it (#990).
+  assert.match(config.systemInstruction.parts[0].text, /only as text/);
   assert.deepEqual(config.contextWindowCompression, { slidingWindow: {} });
   // A spoken request starts from these frames alone.
   assert.deepEqual(config.generationConfig, {
@@ -1634,6 +1636,18 @@ test("the picture after a step can cut Gemini off, but that is nobody speaking",
   });
   ws.message({ serverContent: { turnComplete: true } });
   assert.deepEqual([answers, errors], [["It’s open."], []]);
+
+  // Both can come in one message.
+  const together = await run();
+  together.ws.message({
+    serverContent: { interrupted: true, turnComplete: true },
+  });
+  assert.deepEqual([together.answers, together.cancelled()], [[], 0]);
+  together.ws.message({
+    serverContent: { outputTranscription: { text: "It’s open." } },
+  });
+  together.ws.message({ serverContent: { turnComplete: true } });
+  assert.deepEqual([together.answers, together.errors], [["It’s open."], []]);
 
   // Somebody who speaks still stops it, also in that moment.
   const spoken = await run();

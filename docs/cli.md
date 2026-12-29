@@ -23,7 +23,7 @@ printf 'scroll down\nwhat changed?\n' | node bin/opensky-cli.js
 
 Text requests only. For the built-in `type` command, spaces and tabs after the first separating space are part of the text, including any at the end. Quote the whole request in your shell to keep them.
 
-The videos folder is Movies on a Mac and Videos on Windows. On Linux the CLI looks up Desktop, Downloads, Documents, Pictures and Videos in `$XDG_CONFIG_HOME/user-dirs.dirs`, normally `~/.config/user-dirs.dirs`. If your desktop puts pictures in `~/Bilder`, “open the pictures folder” opens that folder. A missing entry uses the English name. If the configured folder no longer exists, the command stops.
+The videos folder is Movies on a Mac. On Windows the CLI asks the system where each folder is, so it opens your Desktop, Documents or Pictures in OneDrive if they were moved there. On Linux the CLI looks up Desktop, Downloads, Documents, Pictures and Videos in `$XDG_CONFIG_HOME/user-dirs.dirs`, normally `~/.config/user-dirs.dirs`. If your desktop puts pictures in `~/Bilder`, “open the pictures folder” opens that folder. A missing entry uses the English name. If the configured folder no longer exists, the command stops.
 
 ## Choose a provider
 
@@ -97,6 +97,8 @@ Screenshots must match exactly. A hover highlight or an animation near the targe
 Typing and key presses from the model are bound to the focused window even when the batch needs no approval. Moving the pointer can change focus too, so the focused window is checked again before every key, and the batch stops before any key if it no longer matches.
 
 The focused window can be read on X11 (`xdotool getactivewindow`) and Hyprland (`hyprctl activewindow`). On macOS and Windows it can't be read yet, so any batch from the model that types or presses keys is rejected there and nothing is sent. Batches that only click still work, and so do built-in commands such as `press escape`. Windows has no `/dev/tty`, so batches that need approval never run there, as described above.
+
+The built-in `type` and `press` commands go to the window that has the keyboard when they start. If another window gets it while the CLI types, the CLI stops and reports `The target changed`. That works on Windows, X11 and Hyprland. On X11, the one character that’s being sent at that moment can still arrive in the other window. On macOS the CLI can’t check this yet.
 
 ## Output
 

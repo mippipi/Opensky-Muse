@@ -1,8 +1,10 @@
 // Linux input is deliberately unprivileged. Never interpolate a prompt into a shell.
 const { execFile, spawn } = require("node:child_process");
 const { homedir } = require("node:os");
+const { join } = require("node:path");
 const { gnome, isGnomeWayland } = require("./gnome");
 const { normalizeShortcut } = require("./commands");
+const { plainKeys } = require("./input-method");
 const { waylandCommands, scrollSteps } = require("./wayland");
 const { spareKeys } = require("./x11-keys");
 
@@ -85,45 +87,97 @@ function chord(value) {
     throw Error("Unsupported shortcut");
   return { mods: parts.map((k) => modifiers[k]), key: symbols[key] || key };
 }
+// An app from Flatpak starts by its ID, from a folder that usually isn't on the
+// PATH. One is for everybody on this computer, the other for this person.
+const flatpak = (id) => ({ id });
+const flatpakFolders = ({
+  FLATPAK_SYSTEM_DIR: system = "/var/lib/flatpak",
+  XDG_DATA_HOME: data = join(homedir(), ".local/share"),
+  FLATPAK_USER_DIR: user = join(data, "flatpak"),
+}) => [system, user];
+// An app can have several names, in this order. Its package decides which one.
+const textEditors = [
+  ["gnome-text-editor"],
+  ["gedit"],
+  ["xed"],
+  ["mousepad"],
+  ["pluma"],
+  ["kwrite"],
+  ["kate"],
+  flatpak("org.gnome.TextEditor"),
+  flatpak("org.kde.kwrite"),
+];
 const apps = {
-  files: ["xdg-open", homedir()],
-  browser: ["xdg-open", "https://www.google.com"],
-  mail: ["xdg-email"],
-  calculator: ["gnome-calculator"],
-  calendar: ["gnome-calendar"],
-  notes: ["obsidian"],
-  // Alternatives for the same app, in order. Its package decides the name.
+  files: [["xdg-open", homedir()]],
+  browser: [["xdg-open", "https://www.google.com"]],
+  mail: [["xdg-email"]],
+  calculator: [
+    ["gnome-calculator"],
+    ["mate-calc"],
+    ["galculator"],
+    ["kcalc"],
+    flatpak("org.gnome.Calculator"),
+    flatpak("org.kde.kcalc"),
+  ],
+  calendar: [["gnome-calendar"], ["korganizer"], flatpak("org.gnome.Calendar")],
+  notes: [["obsidian"], flatpak("md.obsidian.Obsidian")],
   chrome: [
     ["google-chrome-stable"],
     ["google-chrome"],
+    flatpak("com.google.Chrome"),
     ["chromium-browser"],
     ["chromium"],
+    flatpak("org.chromium.Chromium"),
   ],
-  music: ["spotify"],
-  spotify: ["spotify"],
-  slack: ["slack"],
-  discord: ["discord"],
-  camera: ["snapshot"],
-  settings: ["omarchy-menu"],
-  textedit: ["gnome-text-editor"],
-  notepad: ["gnome-text-editor"],
+  music: [["spotify"], flatpak("com.spotify.Client")],
+  spotify: [["spotify"], flatpak("com.spotify.Client")],
+  slack: [["slack"], flatpak("com.slack.Slack")],
+  discord: [["discord"], flatpak("com.discordapp.Discord")],
+  camera: [["snapshot"], ["cheese"], ["kamoso"], flatpak("org.gnome.Snapshot")],
+  settings: [["omarchy-menu"]],
+  textedit: textEditors,
+  notepad: textEditors,
 };
-const gnomeApps = { ...apps, settings: ["gnome-control-center"] };
-const desktopSettings = {
-  KDE: "systemsettings",
-  "X-Cinnamon": "cinnamon-settings",
-  XFCE: "xfce4-settings-manager",
-  MATE: "mate-control-center",
+const gnomeApps = { ...apps, settings: [["gnome-control-center"]] };
+// What a desktop comes with goes before the same kind of app from another one.
+const desktops = {
+  KDE: {
+    settings: "systemsettings",
+    calculator: "kcalc",
+    calendar: "korganizer",
+    camera: "kamoso",
+    textedit: "kwrite",
+    notepad: "kwrite",
+  },
+  "X-Cinnamon": {
+    settings: "cinnamon-settings",
+    textedit: "xed",
+    notepad: "xed",
+  },
+  XFCE: {
+    settings: "xfce4-settings-manager",
+    textedit: "mousepad",
+    notepad: "mousepad",
+  },
+  MATE: {
+    settings: "mate-control-center",
+    calculator: "mate-calc",
+    textedit: "pluma",
+    notepad: "pluma",
+  },
 };
 // omarchy-menu only exists on Omarchy. Other desktops have their own settings.
 function desktopApps(env) {
   if (env.HYPRLAND_INSTANCE_SIGNATURE) return apps;
   const desktop = (env.XDG_CURRENT_DESKTOP || "")
     .split(":")
-    .find((name) => Object.hasOwn(desktopSettings, name));
-  return desktop
-    ? { ...apps, settings: [desktopSettings[desktop]] }
-    : gnomeApps;
+    .find((name) => Object.hasOwn(desktops, name));
+  if (!desktop) return gnomeApps;
+  const list = { ...apps };
+  for (const [name, own] of Object.entries(desktops[desktop]))
+    // The settings of another desktop don't change this one.
+    list[name] = name === "settings" ? [[own]] : [[own], ...apps[name]];
+  return list;
 }
 function start([bin, ...args]) {
   return new Promise((resolve, reject) => {
@@ -139,38 +193,52 @@ function start([bin, ...args]) {
 }
 async function launch(name, list = apps) {
   if (!Object.hasOwn(list, name)) throw Error("Unknown Linux application");
-  const command = list[name];
-  const choices = Array.isArray(command[0]) ? command : [command];
-  for (const [i, choice] of choices.entries()) {
+  const choices = list[name].flatMap((choice) =>
+    choice.id
+      ? flatpakFolders(process.env).map((dir) => [
+          join(dir, "exports/bin", choice.id),
+        ])
+      : [choice],
+  );
+  let missing;
+  for (const choice of choices)
     try {
       return await start(choice);
     } catch (error) {
       // Only a missing program leads to the next name. Never start a second
       // one after a program that exists has failed.
-      if (error.cause?.code !== "ENOENT" || i === choices.length - 1)
-        throw error;
+      if (error.cause?.code !== "ENOENT") throw error;
+      missing ??= error;
     }
-  }
+  // Name the one that people here know.
+  throw missing;
 }
 // Hyprland gives every new window the keyboard, fades windows out and lets the
 // mouse pick the one that gets the keys. The bar comes back during a request,
 // so it would take the keys, end up in the next picture and pause the request
-// when the mouse passes over it. These rules cover Opensky's own windows only.
+// when the mouse passes over it. It also draws a box around every window and
+// blurs what's behind it, over the whole screen for the one with the marks.
+// These rules cover Opensky's own windows only.
 // They live in the running compositor, never in a file, and a reload drops them.
 const barRules = `
 if not opensky_quiet then
-  local function rule(name, effects)
+  local function rule(name, title, effects)
     effects.name = name
-    effects.match = { title = "^Opensky$", xwayland = true }
+    effects.match = { title = title, xwayland = true }
     return hl.window_rule(effects)
   end
-  rule("opensky-steady", {
+  rule("opensky-look", "^Opensky( Overlay)?$", {
+    border_size = 0,
+    no_shadow = true,
+    no_blur = true,
+  })
+  rule("opensky-steady", "^Opensky$", {
     no_anim = true,
     no_follow_mouse = true,
     focus_on_activate = true,
     no_initial_focus = false,
   })
-  opensky_quiet = rule("opensky-quiet", { enabled = false, no_initial_focus = true })
+  opensky_quiet = rule("opensky-quiet", "^Opensky$", { enabled = false, no_initial_focus = true })
 end`;
 // The bar still gets the keyboard when somebody opens it, so this ends by itself.
 const quietBar = `${barRules}
@@ -479,6 +547,7 @@ function linux(env = process.env, exec = run, keys = spareKeys({ env })) {
     },
     // Characters that aren't on the keyboard get their keys in one go.
     ...(x11 && { letters: (text) => keys(text) }),
+    ...((x11 || hypr) && { literal: () => plainKeys(exec) }),
     async type(text, signal, expected, check) {
       supported();
       signal?.throwIfAborted();

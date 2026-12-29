@@ -33,12 +33,17 @@ const {
   portalSource,
   needsX11Relaunch,
   relaunchX11,
+  hyprlandScale,
 } = require("./gnome");
 // Electron selects its display platform before running this file. Relaunch
 // before loading providers or taking the single-instance lock so both the
 // browser and GPU process start on X11, with the original environment intact.
 if (needsX11Relaunch(process.env, process.argv, process.platform))
   return relaunchX11(app);
+// Chromium gives a window that isn't shown yet only the time that other apps
+// leave over. With every core busy, a question would never get to appear, and
+// not answering means no.
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -126,6 +131,7 @@ const {
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds, trim, watchDisplays } = require("./bar-bounds");
 const {
+  Redraw,
   Visibility,
   coverage,
   everywhere,
@@ -193,7 +199,9 @@ const {
   foreground,
   typeWindowsText,
   macText,
+  macRest,
 } = require("./input-guard");
+const { typeLiterally } = require("./input-method");
 const { idleSince } = require("./idle");
 const { x11Idle } = require("./x11-idle");
 const { language, translate } = require("./i18n");
@@ -217,14 +225,20 @@ const provider = () =>
 // The choice may have been saved before this AI stopped getting names.
 const namesShared = () =>
   config.shareControls === true && sharesNames(provider());
+// Whether each of ChatGPT's models takes sound, as its own list last said.
+let chatEars = new Map();
+function heardBy(models) {
+  chatEars = new Map(models.map((m) => [m.id, m.audio]));
+  return models;
+}
 let auth;
 async function account(login) {
   auth?.close("Sign-in cancelled.");
   const client = (auth = new Server());
   try {
     const list = async () =>
-      codexModels((await client.request("model/list")).data);
-    if (await client.account()) return await list();
+      heardBy(codexModels((await client.request("model/list")).data));
+    if (await client.account(login)) return await list();
     if (!login) return [];
     const { authUrl, loginId } = await client.request("account/login/start", {
       type: "chatgpt",
@@ -269,6 +283,12 @@ const shortcuts = new LocalCommands();
 // GNOME does the same through its desktop portal.
 const compositor = Boolean(driver.hypr || driver.gnome);
 const providerEnv = takeProviderEnvironment(process.env);
+const drawnAt =
+  linux &&
+  process.argv.includes("--ozone-platform=x11") &&
+  hyprlandScale(process.env);
+if (drawnAt && !app.commandLine.hasSwitch("force-device-scale-factor"))
+  app.commandLine.appendSwitch("force-device-scale-factor", String(drawnAt));
 const mac = process.platform === "darwin";
 const windows = process.platform === "win32";
 let bar,
@@ -598,6 +618,10 @@ const guard = new Guard({
   scope: windowOnly,
   scrollChanged: scrollCheck(nativeImage),
   lag: windows ? pictureLag : 0,
+  barWas: () =>
+    performance.now() - visibility.left < 1000
+      ? coverage(bar.getBounds(), shared())
+      : null,
   multiple,
   oneStep: () => provider() === "here",
   area: sharedArea,
@@ -637,7 +661,11 @@ const guard = new Guard({
   },
   showLabel: mark,
   read: () => media("frame"),
-  front: frontApp,
+  // Without an ID, nobody knows whether it's a terminal or a chat.
+  front: () => {
+    const app = frontApp();
+    return app?.id ? app : null;
+  },
   approve: async (proposal) => {
     let pressed = 0,
       clicked = false,
@@ -731,8 +759,8 @@ function listenForAnswer({ words, answer: reply, level }) {
     words,
     level,
     answer: reply,
-    transcribe: (audio, signal) =>
-      transcribe(audio, fetch, signal, language, tr),
+    transcribe: (audio, signal, clip) =>
+      transcribe(audio, fetch, signal, language, tr, clip),
   });
   answer = heard;
   return {
@@ -1179,6 +1207,7 @@ function settings() {
     customBaseUrl: config.customBaseUrl || "",
     // Who turns speech into text: this computer or the AI itself.
     hears: hearsDirectly() ? "ai" : "here",
+    ...chatHearing(),
     language: languageCode(config.language),
     languages: languageCatalog(),
     preferences: config.preferences || "",
@@ -1229,6 +1258,17 @@ function hearsDirectly() {
     (id === "openrouter" && !!config.routerAudio) ||
     (id === "chatgpt" && !config.localVoice)
   );
+}
+// Not every ChatGPT model takes sound. `deaf` says that the chosen one can't,
+// or null until ChatGPT was asked. Text from this computer works with all.
+function chatHearing() {
+  const model = modelSettings(config, providerEnv).chatgpt || chosen;
+  const matters =
+    provider() === "chatgpt" && !config.localVoice && configured();
+  return {
+    deaf: matters && (chatEars.has(model) ? !chatEars.get(model) : null),
+    hearers: [...chatEars.keys()].filter((id) => chatEars.get(id)),
+  };
 }
 function refreshSettings() {
   if (waylandOnly) return;
@@ -1303,7 +1343,12 @@ handle("openLink", (address) => {
     throw Error("Opensky only opens secure web addresses.");
   return shell.openExternal(url.href);
 });
-handle("openSetup", (step) => setup.open(step));
+// Setup is a window of its own to read and type in. Don't listen meanwhile.
+function openSetup(step) {
+  if (voice || busy) stop();
+  return setup.open(step);
+}
+handle("openSetup", openSetup);
 // Setup reports where it is. Once somebody reaches the practice, Opensky is
 // ready to use, so closing the window there doesn't start it over next time.
 const onboard = (next) => ({
@@ -1541,8 +1586,12 @@ handle("models", async () => {
 });
 const openMicrophone = () =>
   shell.openExternal(
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+    windows
+      ? "ms-settings:privacy-microphone"
+      : "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   );
+const microphoneOff = () =>
+  ["settings", "restricted"].includes(permissionState().mic);
 const oldAccess =
   mac && app.isPackaged
     ? new OldAccess(path.join(process.resourcesPath, "../Info.plist"))
@@ -1590,8 +1639,7 @@ handle("permissions", async (action) => {
       systemPreferences,
       cleared && permissionState().mic === "allow" ? null : openMicrophone,
     ).catch(() => {});
-  if (action === "mic" && process.platform === "win32")
-    shell.openExternal("ms-settings:privacy-microphone");
+  if (action === "mic" && windows) openMicrophone();
   if (action === "help" && linux)
     shell.openExternal(
       "https://github.com/saadkamal/opensky/blob/main/docs/linux.md",
@@ -1630,6 +1678,8 @@ setupHandler("testAccess", async (event) => {
   if (!fromBar(event) || !canCheck())
     throw Error("Stop the current task and check again.");
   const { signal } = guard;
+  // Without a chosen screen, any of them will do. Take the one with the pointer.
+  if (multiple() && workScreen.automatic) workOn(pointerDisplay());
   checkingComputer = true;
   let portalMonitor, portalPointer;
   try {
@@ -1797,7 +1847,11 @@ async function show({ listen = true } = {}) {
   ui("focus");
   if (waylandOnly && previous?.error) problem(previous.error.message);
   tellNews();
-  if (opened && !busy && !voice && !windowOnly.active) ui("opened");
+  if (opened && !busy && !voice && !windowOnly.active) {
+    // The microphone's switch can have changed since the bar was last open.
+    if (windows) refreshSettings();
+    ui("opened");
+  }
 }
 // The app that gets the keyboard back on a Mac.
 const lastApp =
@@ -2585,8 +2639,21 @@ function sendMark(step, point, bounds, display) {
   const y = Math.max(0, Math.min(point.y - originY, maxY));
   overlay.webContents.send("mark", step, { x, y });
 }
+// Marks from an earlier request can still be up on another screen. The
+// fork confines the overlay to the shared screen's work area instead of
+// the full bounds, so it never covers the taskbar.
+function coverScreen() {
+  const { workArea } = shared();
+  const now = overlay.isVisible() && overlay.getBounds?.();
+  if (now && ["x", "y", "width", "height"].every((k) => now[k] === workArea[k]))
+    return;
+  overlay.setBounds(workArea);
+  // Between displays with another scale, Windows sizes a window for the old one.
+  if (windows && multiple()) overlay.setBounds(workArea);
+}
 function mark(s, center) {
   if (!overlay || overlay.isDestroyed()) return;
+  redraw?.leave();
   // Confine the overlay to the work area so drawing a mark never covers
   // the taskbar; overlayMark converts the coordinates to match. On
   // Windows the label still gets its physical-pixel position (upstream
@@ -2611,9 +2678,11 @@ function mark(s, center) {
 // screenshots, or the check that nothing changed there would see it.
 let pointing = false,
   pointerTimer,
+  redraw,
   unseen;
 async function showPointer({ x, y }, point, bounds) {
   if (!overlay || overlay.isDestroyed()) return;
+  redraw?.leave();
   clearTimeout(pointerTimer);
   clearTimeout(clearMarks);
   if (!pointing && overlay.isVisible()) unseen?.leave();
@@ -3462,16 +3531,19 @@ async function execute(
       // These desktops deliver each key to the current window. Never
       // queue the rest of the text while a focus change could redirect it.
       const gap = 12;
-      await driver.letters?.(s.text);
-      for (const character of s.text) {
-        const start = performance.now();
-        await checkKeys();
-        signal.throwIfAborted();
-        await driver.type(character, signal, target, check);
-        if (!localOnly && token === epoch)
-          live?.typingPause?.(performance.now() - start + gap);
-        await delay(gap);
-      }
+      await checkKeys();
+      await typeLiterally(driver, delay, async () => {
+        await driver.letters?.(s.text);
+        for (const character of s.text) {
+          const start = performance.now();
+          await checkKeys();
+          signal.throwIfAborted();
+          await driver.type(character, signal, target, check);
+          if (!localOnly && token === epoch)
+            live?.typingPause?.(performance.now() - start + gap);
+          await delay(gap);
+        }
+      });
       // A switch during the last key must stop even a single-character step.
       await checkKeys();
       typedIn = target;
@@ -3485,7 +3557,7 @@ async function execute(
             : [s.text]) {
         await checkKeys();
         await driver.type(chunk, signal);
-        await delay(12);
+        await delay(mac ? macRest(chunk) : 12);
       }
     }
     // A click or key can change focus. A wait, a move or a mark can't
@@ -3565,6 +3637,8 @@ function connect() {
       // Windows still sends pictures with the bar for a moment. Opensky would
       // take it for a change on the screen and not send the step.
       settled = delay(named ? 200 : windows ? pictureLag : 55);
+      // By then the system has let go of the bar.
+      redraw?.soon(30);
     }
   }
   // The image stays bound to its original target while the bar is visible.
@@ -3616,14 +3690,16 @@ function connect() {
     ...(mode === "here"
       ? {
           server: () => onDevice.start(),
+          restart: (url) => onDevice.server.restart(url),
           pace: privatePace,
           smaller: (frame) =>
             jpeg(nativeImage.createFromDataURL(frame), 78, 1024),
         }
       : {}),
     speed: config.speed,
-    selected: (model) => {
+    selected: (model, models) => {
       chosen = model;
+      heardBy(models);
       refreshSettings();
     },
     audioEnabled: !!config.routerAudio,
@@ -3647,7 +3723,6 @@ function connect() {
         stop();
         return tr("Stopped");
       }
-      if (request?.readOnly) return undefined;
       if (learningCommand(text)) {
         request = null;
         return tr("Type workflow learning commands in the bar.");
@@ -3748,6 +3823,10 @@ function connect() {
       if (live === client) live = null;
     },
     status: (text) => {
+      // Somebody says something new in a live conversation. There are no words
+      // to keep, and what was typed before must not stand in for them.
+      if (request && hearsDirectly() && (text === "Listening…" || !busy))
+        request = undefined;
       if (text === "Listening…") {
         // New speech interrupts the previous task before it can finish and
         // return the bar. Restore it without taking the keyboard back.
@@ -3840,7 +3919,8 @@ ipcMain.on("resize", (event, width, height) => {
   position({ width, height });
 });
 ipcMain.on("stop", (event, reason) => {
-  if (setup?.trial) return setup.failedTrial();
+  if (setup?.trial)
+    return setup.failedTrial(microphoneOff() ? "microphone" : "");
   if (event.sender === bar?.webContents && reason === "microphone")
     return stop("Voice stopped. Check your microphone and try again.");
   stop();
@@ -3907,6 +3987,11 @@ async function startListening(requested, automatic) {
       if (automatic) return Promise.reject(Error("Cancelled"));
       throw error;
     });
+  // Don't wait for the speech program first, only to be refused.
+  if (windows && microphoneOff()) {
+    if (automatic) return;
+    throw Error("Voice stopped. Check your microphone and try again.");
+  }
   if (requested !== epoch) return;
   request = undefined;
   driver.beginInput?.();
@@ -3940,9 +4025,10 @@ async function startListening(requested, automatic) {
       });
       return;
     }
+    // A newer request may be running by now.
+    if (requested !== epoch) return;
     busy = false;
   }
-  if (requested !== epoch) return;
   const target = origin();
   holding = automatic && !linux && !hearsDirectly() && bar.isFocused();
   const version = barFocusVersion;
@@ -4338,7 +4424,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
       setup.focusCoach(act === "practice:last");
     return;
   }
-  if (act.startsWith("setup:")) return setup.open(act.slice(6));
+  if (act.startsWith("setup:")) return openSetup(act.slice(6));
   if (act === "listen") return ui("listen");
   if (act !== "retry" && act !== "carry") return;
   // A stale retry for a local lesson must not reopen the microphone.
@@ -4621,6 +4707,7 @@ else
         leftOut: () => driver.leftOut(overlay.getNativeWindowHandle()),
         showing: () => pointing,
       });
+    if (mac) redraw = new Redraw(overlay, coverScreen);
     bar = windowFor("bar", compact);
     if (windows) trueFocus(bar, () => driver.active());
     toBar = mail(bar.webContents);
@@ -4639,6 +4726,7 @@ else
     if (windows) bar.on("moved", trimBar);
     bar.webContents.on("before-input-event", (_, input) => barTyped(input));
     bar.setBounds(layout.place(primary().workArea, null));
+    trimBar();
     driver.steady?.().catch(() => {});
     if (mac)
       systemPreferences.subscribeWorkspaceNotification(
@@ -4666,8 +4754,10 @@ else
       });
       setup = new Setup({
         permissions: permissionState,
-        transcribe: (audio, signal) =>
-          transcribe(audio, fetch, signal, languageCode(config.language), tr),
+        transcribe: (audio, signal, clip) => {
+          const language = languageCode(config.language);
+          return transcribe(audio, fetch, signal, language, tr, clip);
+        },
         isScroll: (text) =>
           shortcuts.match(text, config.language)?.action === "scroll",
         stopListening: () => {
@@ -4702,7 +4792,9 @@ else
         open();
       }
     };
-    hotkey = new Hotkey(globalShortcut, toggle);
+    hotkey = new Hotkey(globalShortcut, toggle, {
+      needsShift: driver.needsShift,
+    });
     // GNOME and the Wayland-only mode set their shortcut in the desktop.
     if (!driver.gnome && !waylandOnly)
       hotkey.start(config.shortcut).then((value) => {

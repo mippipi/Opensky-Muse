@@ -21,7 +21,7 @@ function googleLocationError(reason) {
 // Technical reasons for the AI, or for a log. People get normal words instead.
 // The AI sent something that isn’t a plan, or nothing at all.
 const unusable =
-  /^(?:Invalid (?:region|position|text|response from|tool arguments|(?:local )?model response|OpenAI Realtime response|(?:Gemini Live|Realtime) tool call)|Unsupported tool request|Unknown tool|Expected 1–\d+ actions|A pointing request can only|The model (?:sent an invalid response|stream failed|response (?:ended early|was too large))|No (?:answer|response) from|Missing local model response|The local model (?:didn’t return valid JSON|stopped before finishing))/;
+  /^(?:Invalid (?:region|position|text|response from|tool arguments|(?:local )?model response|OpenAI Realtime response|(?:Gemini Live|Realtime) tool call)|Unsupported tool request|Unknown tool|Duplicate (?:tool request|or missing tool ID)|The completed call changed|Expected 1–\d+ actions|A pointing request can only|The model (?:sent an invalid response|stream failed|response (?:ended early|was too large))|No (?:answer|response) from|Missing local model response|The local model (?:didn’t return valid JSON|stopped before finishing))/;
 // Somebody can ask for these as well, such as an unknown shortcut.
 const impossible =
   /^(?:Unsupported (?:action|app|shortcut)|Invalid scroll amount|Record 1–15 seconds)/;
@@ -34,6 +34,9 @@ const silent =
   /^(?:Gemini Live (?:stopped|timed out|refused|is temporarily)|OpenAI Realtime (?:refused|is temporarily)|Codex (?:disconnected|timed out)|.+ returned 5\d\d\.$)/;
 
 function kind(message, connection) {
+  // Whoever runs the server can put this right. Trying again can’t.
+  if (connection === "custom" && message.startsWith("Duplicate tool request"))
+    return "sameId";
   if (unusable.test(message)) return "unusable";
   if (impossible.test(message)) return "impossible";
   if (unseen.test(message)) return "unseen";
@@ -48,6 +51,8 @@ function kind(message, connection) {
     if (message.startsWith("This ChatGPT model can’t hear you."))
       return "voiceModel";
     if (message.startsWith("This model needs a newer Codex")) return "outdated";
+    if (/^(?:ChatGPT refused the request|Codex can’t read)/.test(message))
+      return "refused";
     if (/Sign in with ChatGPT|Codex CLI|launch Codex/.test(message))
       return "signedOut";
     if (/usage limit|rate limit|quota|limit reached/i.test(message))
@@ -120,7 +125,11 @@ function trouble(message, { connection, platform, tr, original = message }) {
       title: "Opensky can’t hear you",
       text: "Check that the microphone is on and that Opensky may use it. You can still type.",
       left: dismiss("Type instead"),
-      right: { label: "Turn on", act: "mic" },
+      // Linux has no page for it.
+      right:
+        platform === "linux"
+          ? { label: "Try again", act: "listen" }
+          : { label: "Turn on", act: "mic" },
     },
     access: {
       title: "Opensky isn’t allowed to click",
@@ -153,7 +162,9 @@ function trouble(message, { connection, platform, tr, original = message }) {
         : "You’ve reached your {service} limit",
       text:
         connection === "chatgpt"
-          ? "It comes back when your plan resets. Quick commands still work."
+          ? /more credits/.test(original)
+            ? "Upgrade your plan or add credits with ChatGPT, or use another AI. Quick commands still work."
+            : "It comes back when your plan resets. Quick commands still work."
           : own
             ? "Check your credit there, or try again soon. Quick commands still work."
             : "Check your credit with {service}, or try again soon. Quick commands still work.",
@@ -164,7 +175,12 @@ function trouble(message, { connection, platform, tr, original = message }) {
       title: "{service} didn’t accept your key",
       text: "It may have been deleted or replaced. Paste a new one to carry on.",
       left: dismiss("Not now"),
-      right: { label: "Paste a new key", act: "setup:key" },
+      // Their own server's key goes with its address. The other page only knows
+      // the services, and could send it to one of them.
+      right: {
+        label: "Paste a new key",
+        act: own ? "setup:server" : "setup:key",
+      },
     },
     offline: {
       title: "Can’t reach {service}",
@@ -198,9 +214,21 @@ function trouble(message, { connection, platform, tr, original = message }) {
       left: another,
       right: retry,
     },
+    refused: {
+      title: "That didn’t work",
+      text: original,
+      left: another,
+      right: retry,
+    },
     unusable: {
       title: "That didn’t work",
       text: "The AI sent something Opensky can’t use. Try again, or use another AI.",
+      left: another,
+      right: retry,
+    },
+    sameId: {
+      title: "That didn’t work",
+      text: "The AI used the same ID for two tool calls. Opensky stopped so nothing happens twice. Check your server, or use another AI.",
       left: another,
       right: retry,
     },
@@ -233,7 +261,8 @@ function trouble(message, { connection, platform, tr, original = message }) {
       text: message,
       left: dismiss("OK"),
       right:
-        connection === "gemini" && original === unavailableHere
+        ["gemini", "google"].includes(connection) &&
+        original === unavailableHere
           ? another
           : retry,
     },

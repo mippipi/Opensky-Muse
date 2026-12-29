@@ -1,9 +1,9 @@
 {
   "name": "opensky",
   "productName": "Opensky",
-  "version": "1.0.22",
+  "version": "1.0.23",
   "private": true,
-  "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.18",
+  "description": "Control your desktop by voice or text, Muse bridge fork of Opensky 0.9.19",
   "author": "Saad Kamal and Opensky contributors",
   "main": "app/main.js",
   "scripts": {
@@ -20,6 +20,7 @@
     "bench:desktop": "node scripts/desktop-bench.js",
     "bench:desktop:window": "node scripts/run-window.js desktop-bench-window",
     "bench:scroll": "node scripts/run-window.js check-scroll-pictures",
+    "bench:voice": "node scripts/bench-voice.js",
     "smoke:browser": "node scripts/run-window.js browser-smoke",
     "smoke": "node scripts/start.js scripts/smoke.js",
     "check": "prettier --check app scripts test design/*.html design/*.json package.json && node --test",
@@ -61,7 +62,7 @@
           "to": "whisper",
           "filter": [
             "whisper-server",
-            "ggml-base-q5_1.bin",
+            "ggml-model.bin",
             "LICENSE"
           ]
         },
