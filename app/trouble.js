@@ -17,6 +17,13 @@ function googleLocationError(reason) {
   )
     return unavailableHere;
 }
+// OpenAI refuses every key there, and says so with a code.
+const openaiUnavailableHere =
+  "OpenAI isn’t available in your location. Choose another AI.";
+const openaiLocationError = (code) =>
+  code === "unsupported_country_region_territory"
+    ? openaiUnavailableHere
+    : undefined;
 
 // Technical reasons for the AI, or for a log. People get normal words instead.
 // The AI sent something that isn’t a plan, or nothing at all.
@@ -140,7 +147,7 @@ function trouble(message, { connection, platform, tr, original = message }) {
     protected: {
       // SendInput reports how many events went through, not why it stopped.
       title: "Windows blocked this step",
-      text: "This can happen in apps running as administrator. Check the result and finish this step before you carry on.",
+      text: "An app running as administrator or a security program can cause this. Check the result and finish this step before you carry on.",
       left: dismiss("Stop"),
       right: { label: "Carry on", act: "carry" },
     },
@@ -261,8 +268,10 @@ function trouble(message, { connection, platform, tr, original = message }) {
       text: message,
       left: dismiss("OK"),
       right:
-        ["gemini", "google"].includes(connection) &&
-        original === unavailableHere
+        (["gemini", "google"].includes(connection) &&
+          original === unavailableHere) ||
+        (["openai", "api"].includes(connection) &&
+          original === openaiUnavailableHere)
           ? another
           : retry,
     },
@@ -329,4 +338,11 @@ function unsure(tr, reason, canLook = true) {
       : { right: dismiss(tr("OK")) }),
   };
 }
-module.exports = { trouble, unanswered, unsure, kind, googleLocationError };
+module.exports = {
+  trouble,
+  unanswered,
+  unsure,
+  kind,
+  googleLocationError,
+  openaiLocationError,
+};

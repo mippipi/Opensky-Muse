@@ -333,8 +333,8 @@ const korean = {
   "Turn on “Click and type” and Opensky will finish this for you.":
     "“클릭 및 입력”을 켜면 Opensky가 마무리합니다.",
   "Windows blocked this step": "Windows에서 이 단계를 차단했습니다",
-  "This can happen in apps running as administrator. Check the result and finish this step before you carry on.":
-    "관리자 권한으로 실행 중인 앱에서 이런 일이 생길 수 있습니다. 결과를 확인하고 이 단계를 직접 마친 뒤 계속하세요.",
+  "An app running as administrator or a security program can cause this. Check the result and finish this step before you carry on.":
+    "관리자 권한으로 실행 중인 앱이나 보안 프로그램 때문일 수 있습니다. 결과를 확인하고 이 단계를 직접 마친 뒤 계속하세요.",
   "ChatGPT needs a newer connector":
     "ChatGPT에 최신 연결 프로그램이 필요합니다",
   "The one on {computer} is too old for this model. Opensky adds its own and leaves yours as it is.":
@@ -958,6 +958,8 @@ const korean = {
 
   "Gemini isn’t available in your location. Choose another AI.":
     "현재 지역에서는 Gemini를 사용할 수 없습니다. 다른 AI를 선택하세요.",
+  "OpenAI isn’t available in your location. Choose another AI.":
+    "현재 지역에서는 OpenAI를 사용할 수 없습니다. 다른 AI를 선택하세요.",
   "Vercel needs a payment card on your account before it answers. Add one there, then try again.":
     "Vercel은 계정에 결제 카드가 등록되어 있어야 답변합니다. Vercel에서 카드를 추가한 다음 다시 시도하세요.",
   "The Gemini Live connection was refused. Check your network or proxy settings.":
@@ -1399,8 +1401,8 @@ const simplifiedChinese = {
   "Turn on “Click and type” and Opensky will finish this for you.":
     "打开“点按和输入”，Opensky 就会替你完成。",
   "Windows blocked this step": "Windows 阻止了这一步操作",
-  "This can happen in apps running as administrator. Check the result and finish this step before you carry on.":
-    "以管理员身份运行的应用可能会出现这种情况。请检查结果，手动完成这一步后再继续。",
+  "An app running as administrator or a security program can cause this. Check the result and finish this step before you carry on.":
+    "这可能是由以管理员身份运行的应用或安全软件造成的。请检查结果，手动完成这一步后再继续。",
   "ChatGPT needs a newer connector": "ChatGPT 需要更新的连接器",
   "The one on {computer} is too old for this model. Opensky adds its own and leaves yours as it is.":
     "{computer}上的连接器太旧，无法使用此模型。Opensky 会添加自己的连接器，你原有的保持不变。",
@@ -1955,6 +1957,8 @@ const simplifiedChinese = {
 
   "Gemini isn’t available in your location. Choose another AI.":
     "你所在的地区无法使用 Gemini。请选择其他 AI。",
+  "OpenAI isn’t available in your location. Choose another AI.":
+    "你所在的地区无法使用 OpenAI。请选择其他 AI。",
   "Vercel needs a payment card on your account before it answers. Add one there, then try again.":
     "Vercel 要求账户先绑定支付卡，才会回答。请在 Vercel 添加，然后重试。",
   "The Gemini Live connection was refused. Check your network or proxy settings.":
@@ -2459,8 +2463,8 @@ const traditionalChinese = {
   "Turn on “Click and type” and Opensky will finish this for you.":
     "開啟「點按與輸入」，Opensky 就會替你完成。",
   "Windows blocked this step": "Windows 已阻止這一步操作",
-  "This can happen in apps running as administrator. Check the result and finish this step before you carry on.":
-    "以系統管理員身分執行的應用程式可能會遇到這種情況。請檢查結果，手動完成這一步後再繼續。",
+  "An app running as administrator or a security program can cause this. Check the result and finish this step before you carry on.":
+    "這可能是以系統管理員身分執行的應用程式或安全軟體造成的。請檢查結果，手動完成這一步後再繼續。",
   "ChatGPT needs a newer connector": "ChatGPT 需要較新的連接器",
   "The one on {computer} is too old for this model. Opensky adds its own and leaves yours as it is.":
     "{computer}上的連接器太舊，無法使用此模型。Opensky 會加入自己的連接器，你原有的保持不變。",
@@ -3016,6 +3020,8 @@ const traditionalChinese = {
 
   "Gemini isn’t available in your location. Choose another AI.":
     "你所在的地區無法使用 Gemini。請選擇其他 AI。",
+  "OpenAI isn’t available in your location. Choose another AI.":
+    "你所在的地區無法使用 OpenAI。請選擇其他 AI。",
   "Vercel needs a payment card on your account before it answers. Add one there, then try again.":
     "Vercel 要求帳號先綁定付款卡，才會回答。請在 Vercel 新增，然後再試一次。",
   "The Gemini Live connection was refused. Check your network or proxy settings.":

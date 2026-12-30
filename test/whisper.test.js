@@ -710,6 +710,9 @@ test("a speech program that's stuck is replaced for the next request", async (t)
     "no answer at all": async () => {
       throw new DOMException("too long", "TimeoutError");
     },
+    "nobody at its address": async () => {
+      throw new TypeError("fetch failed");
+    },
   };
   for (const [name, fail] of Object.entries(failures)) {
     const { server, launched } = fixture();
@@ -744,11 +747,15 @@ test("a speech program that's stuck is replaced for the next request", async (t)
         wav,
         async () => {
           stop.abort();
-          throw stop.signal.reason;
+          // The connection can break in the same moment.
+          throw name.startsWith("nobody")
+            ? new TypeError("fetch failed")
+            : stop.signal.reason;
         },
         stop.signal,
         "en",
       ),
+      { name: "AbortError" },
     );
     assert.equal(launched[1].killed, undefined, name);
   }
@@ -1944,7 +1951,10 @@ test("only Small with its plain list is asked how likely silence was", async (t)
 test("a second reading that takes too long is dropped, and the server stops working on it", async (t) => {
   const { wave } = require("../app/speech");
   const { server } = fixture({ platform: "darwin", arch: "arm64" });
+  // The time limit alone doesn't keep Node 22 running until it's reached.
+  const running = setInterval(() => {}, 1000);
   t.after(() => {
+    clearInterval(running);
     server.close();
     usePackagedWhisper(null);
     expectLanguages([]);
