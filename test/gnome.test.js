@@ -249,7 +249,7 @@ test("the portal checks pointer positions and keyboard layouts before input", (t
   const result = spawnSync(
     process.platform === "win32" ? "python" : "python3",
     ["-I", "-B", path.join(__dirname, "gnome-pointer.py")],
-    { timeout: 10000 },
+    { timeout: 30000 }, // fork: Windows CI runners can start Python slowly
   );
   if (result.error?.code === "ENOENT") return t.skip("Python 3 is unavailable");
   assert.equal(result.status, 0, String(result.stderr));
