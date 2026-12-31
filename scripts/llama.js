@@ -2,13 +2,7 @@
 // download the model itself when they choose it, so it isn't in the installer.
 const fs = require("node:fs");
 const path = require("node:path");
-const {
-  compile,
-  folder,
-  os,
-  platform,
-  serverBuilds,
-} = require("./native-build");
+const { compile, folder, platform, serverBuilds } = require("./native-build");
 
 const source = {
   url: "https://github.com/ggml-org/llama.cpp",
@@ -27,7 +21,8 @@ const off = [
   "LLAMA_OPENSSL",
   "LLAMA_SUBPROCESS",
 ];
-if (!os) console.log("The local model runs on macOS and Windows only.");
+if (platform === "linux")
+  console.log("The local model runs on macOS and Windows only.");
 else
   try {
     compile({

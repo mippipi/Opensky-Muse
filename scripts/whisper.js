@@ -9,7 +9,6 @@ const {
   compile,
   folder,
   digest,
-  os,
   platform,
   ported,
   serverBuilds,
@@ -66,12 +65,6 @@ async function download(output) {
 }
 
 async function main() {
-  // The Linux CI runner builds a local server for the voice tests only.
-  const testLinux = platform === "linux" && process.argv[2] === "--test-linux";
-  if (!os && !testLinux) {
-    console.log("Speech recognition is packaged on macOS and Windows only.");
-    return;
-  }
   const output = folder("whisper");
   // Both programs read the same model.
   if (!ported) await download(output);

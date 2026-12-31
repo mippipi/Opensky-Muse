@@ -12,7 +12,7 @@ function verifyPrograms(root, platform, arch, digest) {
   const ported = [];
   const folders = {
     whisper: files(platform, arch),
-    llama: llamaFiles(platform, arch),
+    ...(platform !== "linux" && { llama: llamaFiles(platform, arch) }),
     ...(platform === "win32" && { controls: [helperFile] }),
   };
   for (const [name, expected] of Object.entries(folders)) {
